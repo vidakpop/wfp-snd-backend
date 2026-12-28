@@ -1,28 +1,59 @@
-"""Async engine + session factory. DATABASE_URL may be Neon (asyncpg) or a
-local SQLite file for development/tests."""
+"""Async engine + session factory.
+
+DATABASE_URL may be Neon (asyncpg) or a local SQLite file for development.
+Neon connection strings carry libpq params (sslmode/channel_binding) that
+asyncpg rejects as kwargs, so TLS is stripped from the URL and re-attached
+as a verified SSL context here - one helper shared by the app and Alembic.
+"""
 
 from __future__ import annotations
 
+import ssl
 from collections.abc import AsyncIterator
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from fastapi import Request
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.core.config import get_settings
 from app.models import Base
 
-_engine = None
+_engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
+_SSL_PARAMS = {"sslmode", "ssl", "channel_binding"}
 
-def get_engine():
+
+def build_async_engine(url: str) -> AsyncEngine:
+    """Create an async engine, translating libpq SSL params for asyncpg."""
+    parts = urlsplit(url)
+    query = parse_qs(parts.query)
+    ssl_requested = any(
+        value in ("require", "verify-full", "verify-ca")
+        for key in ("sslmode", "ssl")
+        for value in query.get(key, [])
+    )
+    kept = {k: v for k, v in query.items() if k not in _SSL_PARAMS}
+    clean = urlunsplit(parts._replace(query=urlencode(kept, doseq=True)))
+
+    connect_args: dict[str, object] = {}
+    if ssl_requested and clean.startswith("postgresql"):
+        context = ssl.create_default_context()
+        connect_args["ssl"] = context
+    if clean.startswith("sqlite"):
+        connect_args["check_same_thread"] = False
+    return create_async_engine(clean, pool_pre_ping=True, connect_args=connect_args)
+
+
+def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
-        _engine = create_async_engine(
-            get_settings().async_database_url,
-            echo=False,
-            pool_pre_ping=True,
-        )
+        _engine = build_async_engine(get_settings().async_database_url)
     return _engine
 
 

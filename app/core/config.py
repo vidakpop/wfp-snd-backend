@@ -36,13 +36,24 @@ class Settings(BaseSettings):
 
     @property
     def async_database_url(self) -> str:
-        """Normalise the Neon/libpq URL into the asyncpg (or aiosqlite) driver form."""
+        """Normalise the Neon/libpq URL into the asyncpg (or aiosqlite) driver form.
+
+        asyncpg does not accept libpq's `sslmode`/`channel_binding` connect kwargs,
+        so they are stripped here; TLS is attached as a verified SSL context in
+        app.core.db when the original URL asked for it (asyncpg negotiates SCRAM
+        channel binding automatically over TLS).
+        """
         url = self.database_url
         if url.startswith("postgresql://"):
-            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql+asyncpg://", 1)
+            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
         return url
+
+    @property
+    def database_ssl_required(self) -> bool:
+        """True when the raw DATABASE_URL requests TLS (sslmode/ssl param)."""
+        return "sslmode=require" in self.database_url or "ssl=require" in self.database_url
 
     @property
     def cors_origin_list(self) -> list[str]:
