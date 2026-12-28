@@ -1,0 +1,47 @@
+name: backend-deploy
+
+# Ships tagged releases (v*) to the VPS over SSH. Requires repo secrets:
+#   SSH_HOST / SSH_USER / SSH_PRIVATE_KEY / DEPLOY_PATH
+# The server runs docker compose; DATABASE_URL points at Neon.
+# The job is skipped cleanly until the secrets exist.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check required secrets
+        id: gate
+        run: |
+          if [ -z "${{ secrets.SSH_HOST }}" ] || [ -z "${{ secrets.SSH_PRIVATE_KEY }}" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Deploy secrets not configured yet - skipping deploy."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy over SSH
+        if: steps.gate.outputs.available == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -eu
+            cd "${{ secrets.DEPLOY_PATH }}"
+            echo "IMAGE=ghcr.io/${{ github.repository }}:${GITHUB_SHA}" >> .env.deploy
+            docker compose pull api
+            docker compose up -d --no-deps api
+            docker image prune -f
+            docker compose ps

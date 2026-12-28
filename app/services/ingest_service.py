@@ -1,0 +1,213 @@
+"""Transactional idempotent batch ingest (spec section 7.3 / 9.1).
+
+Guarantees:
+- Duplicate uploads (flaky 3G mid-sync retry, USB + Wi-Fi double upload) insert
+  ZERO duplicate rows: every row keys on entity_uuid with ON CONFLICT DO NOTHING
+  on PostgreSQL (IntegrityError fallback keeps tests portable on SQLite).
+- The whole batch is one transaction: either every new row lands or none does.
+- clock_skew_offset_sec is stamped on the batch; per-record reconciliation
+  metadata (server_verified_utc + clock_trust_status) is stored WITHOUT ever
+  modifying the raw payload's timestamp_local.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock_reconcile import (
+    TRUSTED,
+    compute_clock_skew,
+    needs_reconciliation,
+    verify_record_time,
+)
+from app.core.security import sign_ack_token
+from app.models import SyncBatchRecord, SyncedEntity
+from app.schemas.sync import SyncAckResponse, SyncBatch
+
+
+class IngestService:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def ingest(self, batch: SyncBatch, *, payload_sha256: str | None) -> SyncAckResponse:
+        server_received_at_utc = datetime.now(UTC)
+        header = batch.header
+
+        # Batch-level clock skew (never overwrites anything client-side)
+        skew = compute_clock_skew(server_received_at_utc, header.initiated_at_local)
+        reconcile_needed = needs_reconciliation(skew, header.initiated_at_local)
+
+        accepted = 0
+        deduped = 0
+        rejected = 0
+
+        for row in batch.rows:
+            verified_utc, trust_status = self._reconcile_row(
+                row.payload, header, server_received_at_utc, reconcile_needed
+            )
+            inserted = await self._insert_row(
+                row.entity_uuid,
+                row.entity_table,
+                header.tablet_device_id,
+                row.payload,
+                verified_utc,
+                trust_status,
+            )
+            if inserted:
+                accepted += 1
+            else:
+                deduped += 1
+
+        await self._record_batch(
+            batch,
+            server_received_at_utc=server_received_at_utc,
+            clock_skew_offset_sec=skew,
+            rows_sent=len(batch.rows),
+            rows_accepted=accepted,
+            rows_deduped=deduped,
+            rows_rejected=rejected,
+            payload_sha256=payload_sha256,
+        )
+        await self.db.commit()
+
+        ack_token = sign_ack_token(
+            batch_uuid=header.sync_batch_uuid,
+            received_at_utc=server_received_at_utc,
+            accepted=accepted,
+            deduped=deduped,
+        )
+        return SyncAckResponse(
+            batch_uuid=header.sync_batch_uuid,
+            server_received_at_utc=server_received_at_utc,
+            clock_skew_offset_sec=skew,
+            accepted=accepted,
+            deduped=deduped,
+            rejected=rejected,
+            ack_token=ack_token,
+        )
+
+    # ------------------------------------------------------------------ rows
+    def _reconcile_row(
+        self,
+        payload: dict,
+        header,
+        server_received_at_utc: datetime,
+        reconcile_needed: bool,
+    ) -> tuple[datetime | None, str]:
+        monotonic = payload.get("monotonic_ms")
+        boot_id = payload.get("boot_sequence_id")
+        if not reconcile_needed or monotonic is None or boot_id is None:
+            return None, TRUSTED
+        verified = verify_record_time(
+            record_monotonic_ms=int(monotonic),
+            record_boot_sequence_id=int(boot_id),
+            batch_monotonic_ms=header.monotonic_ms,
+            batch_boot_sequence_id=header.boot_sequence_id,
+            server_received_at_utc=server_received_at_utc,
+        )
+        return verified.server_verified_utc, verified.clock_trust_status
+
+    async def _insert_row(
+        self,
+        entity_uuid: str,
+        entity_table: str,
+        tablet_device_id: str,
+        payload: dict,
+        verified_utc: datetime | None,
+        trust_status: str,
+    ) -> bool:
+        """True if inserted, False if it already existed (idempotent dedupe)."""
+        if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
+            stmt = (
+                pg_insert(SyncedEntity)
+                .values(
+                    entity_uuid=entity_uuid,
+                    entity_table=entity_table,
+                    tablet_device_id=tablet_device_id,
+                    payload=payload,
+                    server_verified_utc=verified_utc,
+                    clock_trust_status=trust_status,
+                )
+                .on_conflict_do_nothing(index_elements=["entity_uuid"])
+            )
+            result = await self.db.execute(stmt)
+            return bool(result.rowcount)
+        # Portable path (SQLite tests / dev): aiosqlite savepoints are unreliable
+        # after a failed insert (pysqlite quirk), so check existence explicitly.
+        # The production guarantee lives on the PostgreSQL ON CONFLICT branch.
+        existing = await self.db.get(SyncedEntity, entity_uuid)
+        if existing is not None:
+            return False
+        self.db.add(
+            SyncedEntity(
+                entity_uuid=entity_uuid,
+                entity_table=entity_table,
+                tablet_device_id=tablet_device_id,
+                payload=payload,
+                server_verified_utc=verified_utc,
+                clock_trust_status=trust_status,
+            )
+        )
+        await self.db.flush()
+        return True
+
+    async def _record_batch(
+        self,
+        batch: SyncBatch,
+        *,
+        server_received_at_utc: datetime,
+        clock_skew_offset_sec: int,
+        rows_sent: int,
+        rows_accepted: int,
+        rows_deduped: int,
+        rows_rejected: int,
+        payload_sha256: str | None,
+    ) -> None:
+        """One receipt row per (batch_uuid, tablet): a re-uploaded batch keeps
+        its original receipt; the ACK response still carries the fresh
+        accepted/deduped counts for THIS upload attempt."""
+        header = batch.header
+        existing = await self.db.scalar(
+            select(SyncBatchRecord).where(
+                SyncBatchRecord.sync_batch_uuid == header.sync_batch_uuid,
+                SyncBatchRecord.tablet_device_id == header.tablet_device_id,
+            )
+        )
+        if existing is not None:
+            return  # receipt already recorded on an earlier upload attempt
+        self.db.add(
+            SyncBatchRecord(
+                sync_batch_uuid=header.sync_batch_uuid,
+                tablet_device_id=header.tablet_device_id,
+                transport_method=header.transport_method,
+                initiated_at_local=header.initiated_at_local.isoformat(),
+                monotonic_ms=header.monotonic_ms,
+                boot_sequence_id=header.boot_sequence_id,
+                app_version=header.app_version,
+                contract_version=header.contract_version,
+                content_version=header.content_version,
+                server_received_at_utc=server_received_at_utc,
+                clock_skew_offset_sec=clock_skew_offset_sec,
+                rows_sent=rows_sent,
+                rows_accepted=rows_accepted,
+                rows_deduped=rows_deduped,
+                rows_rejected=rows_rejected,
+                payload_sha256=payload_sha256,
+                http_status=200,
+            )
+        )
+        await self.db.flush()
+
+
+def verify_payload_sha256(raw_body: bytes, claimed_sha256: str | None) -> bool:
+    """Constant-time compare of the X-Payload-SHA256 header against the raw body."""
+    if not claimed_sha256:
+        return True  # header optional; gzip+TLS provide integrity in transit
+    actual = hashlib.sha256(raw_body).hexdigest()
+    return hmac.compare_digest(actual, claimed_sha256.lower())

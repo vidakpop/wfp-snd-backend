@@ -1,0 +1,161 @@
+"""API tests: idempotent gzip sync, device revocation, contract gating, stubs."""
+
+import gzip
+import hashlib
+import json
+import uuid
+
+from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models import SyncedEntity
+from tests.conftest import TEST_DEVICE, make_batch
+
+
+def gz(body: dict) -> tuple[bytes, str]:
+    raw = json.dumps(body).encode()
+    return gzip.compress(raw), hashlib.sha256(raw).hexdigest()
+
+
+async def test_health_reports_contract_version(client: AsyncClient):
+    r = await client.get("/api/v1/health")
+    assert r.status_code == 200
+    assert r.json()["contract_version"] == "1.0.0"
+    assert r.json()["status"] == "ok"
+
+
+async def test_device_check_active(client: AsyncClient, device_headers: dict):
+    r = await client.post("/api/v1/auth/device-check", headers=device_headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["tablet_device_id"] == TEST_DEVICE
+    assert body["revoked"] is False
+
+
+async def test_revoked_device_is_locked_out(client: AsyncClient, revoked_headers: dict):
+    r = await client.post("/api/v1/auth/device-check", headers=revoked_headers)
+    assert r.status_code == 401
+    assert r.json()["detail"] == "401_REVOKED"
+
+
+async def test_sync_requires_device_token(client: AsyncClient):
+    r = await client.post("/api/v1/sync/batch", json=make_batch())
+    assert r.status_code == 401
+
+
+async def test_sync_batch_gzip_idempotent_double_upload(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    batch = make_batch(rows=2)
+    body, sha = gz(batch)
+    headers = {
+        **device_headers,
+        "content-encoding": "gzip", "content-type": "application/json",
+        "x-payload-sha256": sha,
+        "x-contract-version": "1.0.0",
+        "x-device-id": TEST_DEVICE,
+    }
+
+    # First upload: both rows accepted.
+    r1 = await client.post("/api/v1/sync/batch", content=body, headers=headers)
+    assert r1.status_code == 200, r1.text
+    ack1 = r1.json()
+    assert ack1["accepted"] == 2 and ack1["deduped"] == 0
+    assert len(ack1["ack_token"]) == 64
+
+    # Flaky-3G retry / USB + Wi-Fi double upload: ZERO duplicates.
+    r2 = await client.post("/api/v1/sync/batch", content=body, headers=headers)
+    assert r2.status_code == 200
+    ack2 = r2.json()
+    assert ack2["accepted"] == 0 and ack2["deduped"] == 2
+
+    async with session_maker() as s:
+        count = await s.scalar(select(func.count()).select_from(SyncedEntity))
+        assert count == 2  # A08: duplicate uploads produce zero duplicate rows
+
+
+async def test_sync_clock_reconciliation_flags_1970_reset(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    batch = make_batch(batch_uuid=str(uuid.uuid4()))
+    batch["header"]["initiated_at_local"] = "1970-01-01T00:00:00+03:00"
+    body, sha = gz(batch)
+    headers = {
+        **device_headers,
+        "x-payload-sha256": sha,
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+    }
+    r = await client.post("/api/v1/sync/batch", content=body, headers=headers)
+    assert r.status_code == 200
+    # 1970 reset: skew is enormous and the batch must be flagged, not trusted.
+    assert abs(r.json()["clock_skew_offset_sec"]) > 300
+    async with session_maker() as s:
+        statuses = {
+            e.clock_trust_status for e in (await s.scalars(select(SyncedEntity))).all()
+        }
+        assert statuses == {"RESET_RECONSTRUCTED"}
+
+
+async def test_contract_version_mismatch_rejected(client: AsyncClient, device_headers: dict):
+    batch = make_batch(contract_version="2.0.0")
+    body, _ = gz(batch)
+    r = await client.post(
+        "/api/v1/sync/batch",
+        content=body,
+        headers={**device_headers, "content-encoding": "gzip", "content-type": "application/json"},
+    )
+    assert r.status_code == 426
+
+
+async def test_payload_sha_mismatch_rejected(client: AsyncClient, device_headers: dict):
+    body, _ = gz(make_batch())
+    r = await client.post(
+        "/api/v1/sync/batch",
+        content=body,
+        headers={
+            **device_headers,
+            "x-payload-sha256": "0" * 64,
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+        },
+    )
+    assert r.status_code == 400
+
+
+async def test_phase_1b_stubs_are_honest(client: AsyncClient, device_headers: dict):
+    r = await client.get("/api/v1/reports/wfp-simplified.xlsx")
+    assert r.status_code == 501
+    r = await client.get("/api/v1/packages/latest")
+    assert r.status_code == 501
+    r = await client.post("/api/v1/sync/usb-upload")
+    assert r.status_code == 501
+
+
+async def test_row_payload_timestamps_never_overwritten(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    batch = make_batch(batch_uuid=str(uuid.uuid4()), rows=1)
+    body, sha = gz(batch)
+    r = await client.post(
+        "/api/v1/sync/batch",
+        content=body,
+        headers={
+            **device_headers,
+            "x-payload-sha256": sha,
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+        },
+    )
+    assert r.status_code == 200
+    async with session_maker() as s:
+        entity = (await s.scalars(select(SyncedEntity))).first()
+        assert entity.payload["timestamp_local"] == "2027-01-04T10:00:00+03:00"
+        assert entity.payload["monotonic_ms"] == 9_000_000
