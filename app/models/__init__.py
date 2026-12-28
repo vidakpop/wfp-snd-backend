@@ -11,7 +11,16 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -96,7 +105,9 @@ class SyncBatchRecord(Base):
     )
     transport_method: Mapped[str] = mapped_column(String(16))
     initiated_at_local: Mapped[str] = mapped_column(String(64))
-    monotonic_ms: Mapped[int] = mapped_column(Integer)
+    # BIGINT: the wall-clock fallback sends epoch-ms (13 digits) until the
+    # native SystemClock module lands — int32 overflows and 500s the batch.
+    monotonic_ms: Mapped[int] = mapped_column(BigInteger)
     boot_sequence_id: Mapped[int] = mapped_column(Integer)
     app_version: Mapped[str] = mapped_column(String(32))
     contract_version: Mapped[str] = mapped_column(String(16))

@@ -47,6 +47,12 @@ def build_async_engine(url: str) -> AsyncEngine:
         connect_args["ssl"] = context
     if clean.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+    else:
+        # Neon (and any PgBouncer-style pooler) break asyncpg PREPARED
+        # statements after DDL: pooled server connections keep stale plans and
+        # every request 500s with InvalidCachedStatementError. Neon's guidance
+        # is to disable the client statement cache on pooled endpoints.
+        connect_args["statement_cache_size"] = 0
     return create_async_engine(clean, pool_pre_ping=True, connect_args=connect_args)
 
 
