@@ -33,15 +33,27 @@ REVOKED_DEVICE = "TAB-SMB-C-009"
 
 @pytest_asyncio.fixture
 async def session_maker():
-    engine = create_async_engine(
-        "sqlite+aiosqlite://",
-        poolclass=StaticPool,
-        connect_args={"check_same_thread": False},
-    )
+    """Real PostgreSQL when DATABASE_URL points at one (CI proves the ON
+    CONFLICT DO NOTHING production path); in-memory SQLite for local dev."""
+    url = os.environ.get("DATABASE_URL", "sqlite+aiosqlite://")
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    if url.startswith("postgresql"):
+        engine = create_async_engine(url, pool_pre_ping=True)
+    else:
+        engine = create_async_engine(
+            "sqlite+aiosqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+        )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     yield maker
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
 
 
