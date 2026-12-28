@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vidakpop/wfp-snd-backend/raw/main/contracts/content-manifest.schema.json",
+  "title": "OLRA Content Package Manifest",
+  "description": "Signed content package manifest for the WFP Samburu offline learning platform. All curriculum text, prompts and media references come from this manifest - never from code. Additive-only evolution while older APKs roam the field for 14-30+ days.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "package_version",
+    "audience_track",
+    "language",
+    "approval_status",
+    "publishable",
+    "modules",
+    "files_sha256"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Must match CONTRACT_VERSION this package was validated against."
+    },
+    "package_version": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+_v\\d+\\.\\d+\\.\\d+$",
+      "description": "e.g. mil_pkg_v1.0.0 - unique per audience track."
+    },
+    "audience_track": {
+      "type": "string",
+      "enum": ["MIL", "HUSBAND", "PBW"]
+    },
+    "language": {
+      "type": "string",
+      "default": "samburu"
+    },
+    "fallback_language": {
+      "type": "string",
+      "default": "english"
+    },
+    "approval_status": {
+      "type": "string",
+      "enum": ["draft_placeholder", "clinical_review", "approved_locked"]
+    },
+    "publishable": {
+      "type": "boolean",
+      "description": "HARD GATE: a module-level publishable=false must never render on a field tablet. MIL06 stays false until tracked changes, Naserian/Nkoitoi name conflict and clinical sign-off resolve."
+    },
+    "common_assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "welcome_audio": { "$ref": "#/$defs/assetPath" },
+        "house_rules_audio": { "$ref": "#/$defs/assetPath" },
+        "house_rules_cards": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/assetPath" }
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/module" }
+    },
+    "files_sha256": {
+      "type": "object",
+      "description": "Every referenced asset path -> 64-hex SHA-256. Verified on install; a single mismatch aborts the atomic swap.",
+      "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+    }
+  },
+  "$defs": {
+    "assetPath": {
+      "type": "string",
+      "pattern": "^(assets/[A-Za-z0-9._/-]+|\\[ASSET PLACEHOLDER: [^\\]]+\\])$",
+      "description": "Path inside the package bundle (audio .mp3 playback masters, .wav IVR masters kept separately, video H.264/AAC .mp4) OR an explicit labeled wireframe placeholder token allowed during Week-1 prototyping (spec section 10)."
+    },
+    "module": {
+      "type": "object",
+      "required": ["module_id", "order", "title_en", "blocks"],
+      "additionalProperties": false,
+      "properties": {
+        "module_id": {
+          "type": "string",
+          "enum": [
+            "MIL01", "MIL02", "MIL03", "MIL04", "MIL05", "MIL06",
+            "HUSB01", "HUSB02", "HUSB03", "HUSB04", "HUSB05", "HUSB06",
+            "PBW00", "PBW01", "PBW02", "PBW03", "PBW04", "PBW05",
+            "PBW06", "PBW07", "PBW08", "PBW09", "PBW10", "PBW11", "PBW12"
+          ]
+        },
+        "order": { "type": "integer", "minimum": 1 },
+        "title_en": { "type": "string", "minLength": 1 },
+        "title_audio": { "$ref": "#/$defs/assetPath" },
+        "publishable": {
+          "type": "boolean",
+          "description": "Module-level gate overriding the package-level flag when false."
+        },
+        "jingle_asset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["playback_file", "ivr_master_ref", "duration_sec"],
+          "properties": {
+            "playback_file": { "$ref": "#/$defs/assetPath" },
+            "ivr_master_ref": {
+              "type": "string",
+              "description": "Standalone .wav master filename kept for IVR reuse (<=55s IVR cap applies at export)."
+            },
+            "duration_sec": { "type": "number", "minimum": 0, "maximum": 120 }
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/block" }
+        }
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["block_id", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "block_id": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": [
+            "welcome",
+            "house_rules",
+            "icebreaker",
+            "recap",
+            "attendance",
+            "story",
+            "game",
+            "discuss",
+            "discover",
+            "reflect",
+            "promise_close"
+          ]
+        },
+        "scene_id": { "type": "string" },
+        "recap_module_id": {
+          "type": "string",
+          "description": "Previous module whose actions are recalled (M2-M6 only)."
+        },
+        "prompt_audio": { "$ref": "#/$defs/assetPath" },
+        "video_file": { "$ref": "#/$defs/assetPath" },
+        "audio_file": { "$ref": "#/$defs/assetPath" },
+        "play_jingle_after": {
+          "type": "boolean",
+          "default": false,
+          "description": "Standalone jingle cue at scripted scene breaks; intentional facilitator replay allowed, forced duplicate playback prevented."
+        },
+        "facilitator_prompts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Written + spoken guide drawer prompts. Approved OLM/MSC copy only - never invented by engineering."
+        },
+        "game_ref": {
+          "type": "string",
+          "pattern": "^(assets/[A-Za-z0-9._/-]+\\.json|\\[ASSET PLACEHOLDER: [^\\]]+\\])$",
+          "description": "Path to a GameDeck document validated by game-deck.schema.json."
+        },
+        "endboard_audio": { "$ref": "#/$defs/assetPath" },
+        "chapters": {
+          "type": "array",
+          "description": "Optional chapter markers for long montages (e.g. MIL01 15-character montage).",
+          "items": {
+            "type": "object",
+            "required": ["chapter_id", "label_en", "start_sec"],
+            "additionalProperties": false,
+            "properties": {
+              "chapter_id": { "type": "string" },
+              "label_en": { "type": "string" },
+              "start_sec": { "type": "number", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

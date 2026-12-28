@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vidakpop/wfp-snd-backend/raw/main/contracts/sync-batch.schema.json",
+  "title": "OLRA Sync Batch Payload",
+  "description": "The single wire format for ALL transports (4G_LTE, OFFICE_WIFI, HOTSPOT, USB_OTG, MICROSD). Gzipped in transit; SHA-256 pinned in headers; idempotent on entity_uuid via ON CONFLICT DO NOTHING. Older APKs may upload these weeks after server upgrades - evolution is additive-only.",
+  "type": "object",
+  "required": ["header", "rows"],
+  "additionalProperties": false,
+  "properties": {
+    "header": {
+      "type": "object",
+      "required": [
+        "sync_batch_uuid",
+        "tablet_device_id",
+        "transport_method",
+        "initiated_at_local",
+        "monotonic_ms",
+        "boot_sequence_id",
+        "app_version",
+        "contract_version",
+        "content_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sync_batch_uuid": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Client-generated UUID v4. Replayed batches (flaky 3G, USB + Wi-Fi double upload) dedupe to zero new rows."
+        },
+        "tablet_device_id": {
+          "type": "string",
+          "pattern": "^TAB-[A-Z0-9-]+$",
+          "description": "e.g. TAB-SMB-C-004. Barcode-mapped; raw IMEI/MAC never exported."
+        },
+        "transport_method": {
+          "type": "string",
+          "enum": ["4G_LTE", "OFFICE_WIFI", "HOTSPOT", "USB_OTG", "MICROSD"]
+        },
+        "initiated_at_local": {
+          "type": "string",
+          "description": "ISO-8601 +03:00. Never overwritten server-side; may be 1970 after dead-battery clock reset - reconciliation uses monotonic_ms."
+        },
+        "monotonic_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "SystemClock.elapsedRealtime() at batch initiation."
+        },
+        "boot_sequence_id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Persisted boot counter. If a record's boot_sequence_id differs from the batch's, the device rebooted between capture and sync."
+        },
+        "app_version": { "type": "string" },
+        "contract_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Must also arrive as X-Contract-Version header on every request."
+        },
+        "content_version": {
+          "type": "string",
+          "description": "Active content package version at capture time."
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 250,
+      "items": {
+        "type": "object",
+        "required": ["entity_table", "entity_uuid", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "entity_table": {
+            "type": "string",
+            "enum": [
+              "sessions",
+              "media_playback",
+              "game_and_quiz_interactions",
+              "voluntary_commitments",
+              "offline_events",
+              "pbw_voice_questions_and_ivr",
+              "device_health",
+              "attendance_records"
+            ]
+          },
+          "entity_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID v4 primary key from the tablet's SQLite row. Server inserts ON CONFLICT (entity_uuid) DO NOTHING."
+          },
+          "payload": {
+            "type": "object",
+            "description": "Verbatim row JSON from the tablet (see local schema T1-T10). Every payload MUST carry timestamp_local, monotonic_ms and boot_sequence_id for clock reconciliation. Raw local timestamps are preserved verbatim for RCT auditability."
+          }
+        }
+      }
+    }
+  }
+}

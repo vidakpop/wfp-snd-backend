@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vidakpop/wfp-snd-backend/raw/main/contracts/game-deck.schema.json",
+  "title": "OLRA Unified Game Deck",
+  "description": "One schema for all five reusable offline game templates G01-G05. Content swaps in via JSON; the engine is never re-coded per module. Large tap targets (>=64dp) and no drag-only interactions are engine invariants.",
+  "type": "object",
+  "required": ["deck_id", "game_template", "module_id", "cards"],
+  "additionalProperties": false,
+  "properties": {
+    "deck_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_]+_v\\d+\\.\\d+\\.\\d+$",
+      "description": "e.g. MIL02_G03_CLASSIFY_v1.0.0"
+    },
+    "game_template": {
+      "type": "string",
+      "enum": ["G01", "G02", "G03_CLASSIFY", "G03_PLATE", "G04", "G05"]
+    },
+    "module_id": {
+      "type": "string",
+      "enum": [
+        "MIL01", "MIL02", "MIL03", "MIL04", "MIL05", "MIL06",
+        "HUSB01", "HUSB02", "HUSB03", "HUSB04", "HUSB05", "HUSB06",
+        "PBW00", "PBW01", "PBW02", "PBW03", "PBW04", "PBW05",
+        "PBW06", "PBW07", "PBW08", "PBW09", "PBW10", "PBW11", "PBW12"
+      ]
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "multiple_valid_no_correct",
+        "flip_and_discover",
+        "choose_outcome",
+        "classify_one_by_one",
+        "build_plate",
+        "multi_select_helpers",
+        "promise"
+      ],
+      "description": "G01: flip_and_discover (or multiple_valid_no_correct for MIL01 Family Vision); G02: choose_outcome; G03: classify_one_by_one (scripted MIL02) or build_plate; G04: multi_select_helpers; G05: promise."
+    },
+    "child_age_band": {
+      "type": "string",
+      "enum": ["under_6m", "6_to_23m", "24m_plus"],
+      "description": "MIL05 care-plan cards: filter cards by age band before rendering."
+    },
+    "skip_allowed": {
+      "type": "boolean",
+      "default": false,
+      "description": "G05 Family Promise MUST be true. No forced choices anywhere."
+    },
+    "aggregate_only": {
+      "type": "boolean",
+      "default": false,
+      "description": "G05 MUST be true: log aggregate counts (e.g. {\"ACT_WATER\":4,\"SKIPPED\":2}), never participant names."
+    },
+    "cards": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/card" }
+    }
+  },
+  "$defs": {
+    "card": {
+      "type": "object",
+      "required": ["card_id", "order", "image_asset"],
+      "additionalProperties": false,
+      "properties": {
+        "card_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable per-card identity persisted across restarts (discovered state)."
+        },
+        "order": { "type": "integer", "minimum": 0 },
+        "image_asset": {
+          "type": "string",
+          "description": "Illustration path inside the package OR a labeled placeholder token like [ASSET PLACEHOLDER: MIL02-FOOD-EGG.png] during Week 1 prototyping."
+        },
+        "question_audio": {
+          "type": "string",
+          "description": "Played on card open; the answer stays hidden until Flip to Reveal (G01)."
+        },
+        "prompt_text_en": {
+          "type": "string",
+          "description": "English master text (visible only in facilitator guide drawer)."
+        },
+        "classify_target": {
+          "type": "string",
+          "enum": ["GO", "GROW", "GLOW"],
+          "description": "G03 classify mode. Wrong choice opens a supportive explanation - NEVER a penalty or buzzer."
+        },
+        "explanation_audio": {
+          "type": "string",
+          "description": "Warm spoken explanation played on classification (right or wrong)."
+        },
+        "choices": {
+          "type": "array",
+          "description": "G02 What Happens Next / G04 Who Can Help options.",
+          "items": {
+            "type": "object",
+            "required": ["option_id", "image_asset"],
+            "additionalProperties": false,
+            "properties": {
+              "option_id": { "type": "string", "minLength": 1 },
+              "image_asset": { "type": "string" },
+              "is_valid": {
+                "type": "boolean",
+                "description": "G04 multi-select: multiple valid helpers allowed; avoid rigid gender-role assumptions."
+              },
+              "outcome_asset": {
+                "type": "string",
+                "description": "G02: choice-specific illustrated or video outcome."
+              },
+              "outcome_audio": {
+                "type": "string",
+                "description": "G02: encouraging audio outcome; zero clinical triage/diagnosis scoring."
+              }
+            }
+          }
+        },
+        "action_code": {
+          "type": "string",
+          "pattern": "^[A-Z0-9_]+$",
+          "description": "G05: e.g. ACT_WATER. Selection resets immediately for the next participant; prior choice never left visible."
+        },
+        "age_band": {
+          "type": "string",
+          "enum": ["under_6m", "6_to_23m", "24m_plus"]
+        }
+      }
+    }
+  }
+}
