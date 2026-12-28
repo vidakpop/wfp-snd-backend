@@ -27,7 +27,7 @@ reports_router = APIRouter(prefix="/reports", tags=["reports"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 ivr_router = APIRouter(prefix="/ivr", tags=["ivr"])
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.0.1"
 
 
 # ------------------------------------------------------------------ health --
