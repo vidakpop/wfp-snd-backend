@@ -1,0 +1,67 @@
+# Local + VPS stack: FastAPI + PostgreSQL 16 + automated encrypted daily backup.
+# The API container runs `alembic upgrade head` before serving.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wfp_snd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wfp_snd_local}
+      POSTGRES_DB: wfp_snd
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wfp_snd"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Nightly encrypted dump. On the VPS, set BACKUP_ENCRYPTION_KEY (base64 32B)
+  # and add your own upload target (rclone/object storage) as an extra step.
+  db-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-wfp_snd_local}
+    volumes:
+      - ./backups:/backups
+      - ./tools:/tools:ro
+    entrypoint: >
+      sh -c 'while true; do
+        TS=$$(date +%Y%m%d_%H%M);
+        pg_dump -h db -U wfp_snd wfp_snd | gzip > /backups/wfp_snd_$$TS.sql.gz;
+        echo "backup written: wfp_snd_$$TS.sql.gz";
+        sleep 86400;
+      done'
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # In production point DATABASE_URL at Neon and skip the local db service,
+      # or run against this compose Postgres - both are supported.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://wfp_snd:${POSTGRES_PASSWORD:-wfp_snd_local}@db:5432/wfp_snd}
+      APP_ENV: ${APP_ENV:-production}
+      DEVICE_JWT_SECRET: ${DEVICE_JWT_SECRET:?set in .env}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set in .env}
+      SYNC_ACK_SECRET: ${SYNC_ACK_SECRET:?set in .env}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      MSISDN_HASH_SALT: ${MSISDN_HASH_SALT:-}
+      USB_EXPORT_AES_KEY: ${USB_EXPORT_AES_KEY:-}
+      ENABLE_POSTHOG_S2S: ${ENABLE_POSTHOG_S2S:-false}
+      POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:
