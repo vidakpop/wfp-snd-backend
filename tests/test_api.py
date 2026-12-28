@@ -21,7 +21,7 @@ def gz(body: dict) -> tuple[bytes, str]:
 async def test_health_reports_contract_version(client: AsyncClient):
     r = await client.get("/api/v1/health")
     assert r.status_code == 200
-    assert r.json()["contract_version"] == "1.0.0"
+    assert r.json()["contract_version"] == "1.0.1"
     assert r.json()["status"] == "ok"
 
 

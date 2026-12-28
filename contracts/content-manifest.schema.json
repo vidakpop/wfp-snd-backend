@@ -55,6 +55,19 @@
         "house_rules_cards": {
           "type": "array",
           "items": { "$ref": "#/$defs/assetPath" }
+        },
+        "house_rules": {
+          "type": "array",
+          "description": "ADDITIVE in v1.0.1: the fixed six house-rule cards (walkthrough screen 07) with picture + English master copy; local-language audio rides house_rules_audio.",
+          "items": {
+            "type": "object",
+            "required": ["image_asset", "text_en"],
+            "additionalProperties": false,
+            "properties": {
+              "image_asset": { "type": "string" },
+              "text_en": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },
