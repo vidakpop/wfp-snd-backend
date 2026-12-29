@@ -22,7 +22,8 @@ jobs:
   deploy:
     name: Deploy to VPS
     runs-on: ubuntu-latest
-    environment: production
+    # No `environment:` gate — deployment is automatic on merge to main
+    # (the branch itself is the approval step: dev → PR → main).
     steps:
       - name: Check required secrets
         id: gate
