@@ -12,7 +12,7 @@ import gzip
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 
 from app.api.v1 import router as v1_router
 from app.core.config import get_settings
@@ -46,7 +46,7 @@ class GzipRequestBodyMiddleware:
         try:
             raw = gzip.decompress(body)
         except OSError:
-            response = ORJSONResponse({"detail": "invalid gzip body"}, status_code=400)
+            response = JSONResponse({"detail": "invalid gzip body"}, status_code=400)
             await response(scope, receive, send)
             return
 
@@ -77,8 +77,7 @@ def create_app() -> FastAPI:
             "clock reconciliation; additive-only contract evolution."
         ),
         version="0.1.0",
-        default_response_class=ORJSONResponse,
-    )
+            )
     app.add_middleware(GzipRequestBodyMiddleware)
     app.add_middleware(
         CORSMiddleware,
