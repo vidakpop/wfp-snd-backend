@@ -250,6 +250,26 @@ async def test_bulk_participant_phone_hashed_no_consent(
 
 
 @pytest.mark.asyncio
+async def test_bulk_participants_reimport_upserts(
+    client, seeded, admin_headers
+) -> None:
+    """Re-importing the same file updates in place — zero duplicates."""
+    first = await client.post(
+        "/api/v1/admin/participants/bulk", headers=admin_headers, json={"csv": PART_CSV}
+    )
+    assert first.status_code == 201
+    second = await client.post(
+        "/api/v1/admin/participants/bulk", headers=admin_headers, json={"csv": PART_CSV}
+    )
+    assert second.status_code == 201
+    body = second.json()
+    assert body["created_count"] == 1  # one row updated in place
+    assert body["error_count"] == 1  # the audience-mismatch row still errors
+    statuses = [row["status"] for row in body["rows"]]
+    assert statuses == ["updated", "error"]
+
+
+@pytest.mark.asyncio
 async def test_bulk_participants_pin_column_rejected(
     client, seeded, admin_headers
 ) -> None:

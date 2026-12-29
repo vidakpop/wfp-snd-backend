@@ -324,7 +324,7 @@ class BulkImportRequest(BaseModel):
 
 class BulkRowResult(BaseModel):
     row: int
-    status: Literal["created", "error"]
+    status: Literal["created", "updated", "error"]
     code: str | None
     error: str | None
 
