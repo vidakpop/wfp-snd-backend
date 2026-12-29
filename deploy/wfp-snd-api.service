@@ -1,0 +1,29 @@
+[Unit]
+Description=WFP SND API (FastAPI, uvicorn)
+Documentation=https://github.com/vidakpop/wfp-snd-backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Adjust User/Group and WorkingDirectory to the VPS layout.
+# The runbook installs the repo at /srv/wfp-snd-backend.
+User=wfp-snd
+Group=wfp-snd
+WorkingDirectory=/srv/wfp-snd-backend
+EnvironmentFile=/srv/wfp-snd-backend/.env
+# Local port only — nginx terminates TLS and proxies to it.
+# 8100 avoids colliding with other services on the shared VPS (e.g. rgo on 8000).
+ExecStart=/srv/wfp-snd-backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 2 --proxy-headers --forwarded-allow-ips="127.0.0.1"
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/srv/wfp-snd-backend
+
+[Install]
+WantedBy=multi-user.target
