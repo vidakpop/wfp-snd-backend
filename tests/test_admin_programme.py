@@ -19,6 +19,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient
@@ -49,14 +50,18 @@ from app.tools.seed_programme import SEED_TABLES, seed_programme
 # session_maker fixture would then drop_all() the real database).
 
 
-def _env_database_url() -> str:
-    """Real Neon URL from .env, normalised like Settings.async_database_url.
+def _env_database_url() -> str | None:
+    """Provisioned-database URL (Neon locally, none in CI checkout),
+    normalised like Settings.async_database_url.
 
-    conftest forces os.environ["DATABASE_URL"] to sqlite before the app
-    settings are cached, so get_settings() cannot be used here; the raw .env
-    value is normalised inline (postgresql:// → postgresql+asyncpg://).
+    conftest forces the env DATABASE_URL to sqlite before the app settings
+    are cached, so get_settings() cannot be used here; the raw .env value
+    is normalised inline. Returns None when no .env / DATABASE_URL exists
+    so the integration suite skips cleanly in CI instead of erroring.
     """
     env_path = Path(__file__).resolve().parents[1] / ".env"
+    if not env_path.exists():
+        return None
     for line in env_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("DATABASE_URL"):
@@ -67,8 +72,7 @@ def _env_database_url() -> str:
                 if value.startswith("postgres://"):
                     return value.replace("postgres://", "postgresql+asyncpg://", 1)
                 return value
-    raise AssertionError("DATABASE_URL not found in .env")
-
+    return None
 
 TEST_ADMIN_EMAIL = "admin-programme-tests@wfp-snd.local"
 TEST_READONLY_EMAIL = "readonly-programme-tests@wfp-snd.local"
@@ -79,8 +83,15 @@ TEST_READONLY_EMAIL = "readonly-programme-tests@wfp-snd.local"
 
 @pytest_asyncio.fixture
 async def neon() -> async_sessionmaker[AsyncSession]:
-    """Session maker bound to the real Neon database (no create/drop)."""
-    engine = build_async_engine(_env_database_url())
+    """Session maker bound to the provisioned database (no create/drop).
+
+    Skips the whole integration suite when no .env DATABASE_URL exists —
+    e.g. the CI checkout, which has a disposable Postgres for the isolated
+    unit/contract tests but no Neon credentials."""
+    url = _env_database_url()
+    if url is None:
+        pytest.skip("provisioned DATABASE_URL not available (local-only integration suite)")
+    engine = build_async_engine(url)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     try:
         yield maker
