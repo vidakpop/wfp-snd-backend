@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin_actions,
     admin_auth,
+    admin_bulk,
     admin_programme,
     admin_roster,
     admin_stubs,
@@ -28,6 +29,7 @@ for _r in (
     admin_programme.router,
     admin_actions.router,
     admin_roster.router,
+    admin_bulk.router,
     admin_stubs.router,
     sync.router,
     packages.router,

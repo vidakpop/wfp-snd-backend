@@ -30,9 +30,12 @@ from app.schemas.admin_programme import (
     AssignmentOut,
     CohortOut,
     CommunityOut,
+    CommunityPatchRequest,
     CreateCohortRequest,
     CreateCommunityRequest,
     CreateFacilitatorRequest,
+    DeviceAssignmentRequest,
+    DeviceOut,
     FacilitatorListItem,
 )
 
@@ -328,4 +331,111 @@ async def assign_facilitator(
         valid_to=assignment.valid_to,
         is_current=assignment.is_current,
         note=assignment.note,
+    )
+
+
+# -------------------------------------------------- community edit/assign --
+
+
+@router.patch(
+    "/communities/{community_code}",
+    response_model=CommunityOut,
+    summary="Edit a community (partial; archive via active=false)",
+)
+async def patch_community(
+    community_code: str,
+    body: CommunityPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> CommunityOut:
+    community = await session.scalar(
+        select(Community).where(Community.community_code == community_code)
+    )
+    if community is None:
+        raise _missing("community", community_code)
+    changed = False
+    for field in (
+        "display_name",
+        "county",
+        "subcounty",
+        "ward",
+        "default_language",
+        "notes",
+        "active",
+    ):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(community, field, value)
+            changed = True
+    if not changed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No editable fields supplied",
+        )
+    await session.commit()
+    await session.refresh(community)
+    return await _community_out(session, community)
+
+
+@router.post(
+    "/devices/{device_id}/assignment",
+    response_model=DeviceOut,
+    summary="Assign a tablet to a community (optionally a cohort inside it)",
+)
+async def assign_device(
+    device_id: str,
+    body: DeviceAssignmentRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeviceOut:
+    device = await session.get(TabletDevice, device_id)
+    if device is None:
+        raise _missing("device", device_id)
+    community = await session.scalar(
+        select(Community).where(Community.community_code == body.community_code)
+    )
+    if community is None:
+        raise _missing("community", body.community_code)
+
+    cohort = None
+    if body.group_code is not None:
+        cohort = await session.scalar(
+            select(Cohort).where(Cohort.group_code == body.group_code)
+        )
+        if cohort is None:
+            raise _missing("cohort", body.group_code)
+        if cohort.community_id != community.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"cohort {body.group_code!r} does not belong to "
+                    f"community {body.community_code!r}"
+                ),
+            )
+
+    device.community_id = community.id
+    device.group_cohort_id = cohort.group_code if cohort else None
+    await session.commit()
+    await session.refresh(device)
+
+    return DeviceOut(
+        tablet_device_id=device.tablet_device_id,
+        device_profile=device.device_profile,  # type: ignore[arg-type]
+        asset_tag=device.asset_tag,
+        community_code=community.community_code,
+        community_name=community.display_name,
+        custodian_code=device.custodian_code,
+        group_cohort_id=device.group_cohort_id,
+        apk_version=device.apk_version,
+        active_package_version=device.active_package_version,
+        roster_version=device.roster_version,
+        last_sync_at_utc=device.last_sync_at_utc,
+        last_seen_at_utc=device.last_seen_at_utc,
+        days_since_sync=None,
+        sync_band="active",  # type: ignore[arg-type]  # placeholder band on write
+        last_queue_rows=device.last_queue_rows,
+        battery_pct=device.battery_pct,
+        storage_free_gb=device.storage_free_gb,
+        provisioned_at_utc=device.provisioned_at_utc,
+        revoked=device.revoked,
     )
