@@ -293,3 +293,43 @@ class AssignFacilitatorRequest(BaseModel):
     valid_from: str = Field(min_length=1, max_length=16)
     valid_to: str | None = Field(default=None, max_length=16)
     note: str | None = Field(default=None, max_length=255)
+
+# --------------------------------------------------- edits + bulk imports --
+
+
+class CommunityPatchRequest(BaseModel):
+    """Partial community edit — archive is active=False."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    county: str | None = Field(default=None, max_length=64)
+    subcounty: str | None = Field(default=None, max_length=64)
+    ward: str | None = Field(default=None, max_length=64)
+    default_language: str | None = Field(default=None, max_length=16)
+    notes: str | None = None
+    active: bool | None = None
+
+
+class DeviceAssignmentRequest(BaseModel):
+    """Assign a tablet to a community (optionally to a cohort inside it)."""
+
+    community_code: str = Field(min_length=3, max_length=32)
+    group_code: str | None = Field(default=None, max_length=32)
+
+
+class BulkImportRequest(BaseModel):
+    """CSV text using the portal upload templates as the header contract."""
+
+    csv: str = Field(min_length=10, max_length=2_000_000)
+
+
+class BulkRowResult(BaseModel):
+    row: int
+    status: Literal["created", "error"]
+    code: str | None
+    error: str | None
+
+
+class BulkImportResult(BaseModel):
+    created_count: int
+    error_count: int
+    rows: list[BulkRowResult]
