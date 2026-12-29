@@ -47,7 +47,124 @@ class AdminUser(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32))  # ADMIN | ME_READONLY
+    # MFA (TOTP) — required per admin brief §14 before production use.
+    mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_enrolled_at_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Login hardening (rate-limit/lockout state persisted server-side).
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Community(Base):
+    """Admin brief §03 — stable community_id independent of readable names."""
+
+    __tablename__ = "communities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    community_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    county: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subcounty: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ward: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    default_language: Mapped[str] = mapped_column(String(16), default="samburu")
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Cohort(Base):
+    """Group/cohort: every user, device, session and report traces to this."""
+
+    __tablename__ = "cohorts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    group_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    community_id: Mapped[str] = mapped_column(String(36), ForeignKey("communities.id"))
+    audience: Mapped[str] = mapped_column(String(16))  # MIL | HUSBAND | PBW
+    cohort_name: Mapped[str] = mapped_column(String(120))
+    start_date: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    target_module: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    meeting_schedule: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    roster_size: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Facilitator(Base):
+    __tablename__ = "facilitators"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    facilitator_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    languages: Mapped[str] = mapped_column(String(120), default="samburu")  # csv
+    status: Mapped[str] = mapped_column(String(32), default="active")  # active | on_leave
+    device_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("tablet_devices.tablet_device_id"), nullable=True
+    )
+    login_provisioning: Mapped[str] = mapped_column(String(32), default="tablet_only")
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class FacilitatorAssignment(Base):
+    """Assignment history — replacement/transfer preserved (§03)."""
+
+    __tablename__ = "facilitator_assignments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    facilitator_id: Mapped[str] = mapped_column(String(36), ForeignKey("facilitators.id"))
+    cohort_id: Mapped[str] = mapped_column(String(36), ForeignKey("cohorts.id"))
+    valid_from: Mapped[str] = mapped_column(String(16))
+    valid_to: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class Participant(Base):
+    """Coded participants — opaque codes, no names/phones by default (§04)."""
+
+    __tablename__ = "participants"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    participant_code: Mapped[str] = mapped_column(String(48), unique=True, index=True)
+    cohort_id: Mapped[str] = mapped_column(String(36), ForeignKey("cohorts.id"))
+    preferred_language: Mapped[str] = mapped_column(String(16), default="samburu")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # IVR consent is separate from registration/PIN (§04): consent only,
+    # phone stored as salted hash, never raw.
+    ivr_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
+    ivr_consent_at_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    msisdn_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AlertRecord(Base):
+    """Admin brief §13 operational alerts."""
+
+    __tablename__ = "alert_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    alert_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    severity: Mapped[str] = mapped_column(String(16))  # warning | critical
+    alert_type: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    affected_kind: Mapped[str] = mapped_column(String(24))  # device | group | community | module | ivr | data_quality
+    affected_ref: Mapped[str] = mapped_column(String(48))
+    recommended_action: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="open")  # open | acknowledged | resolved
+    owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    first_occurred_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    latest_occurred_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class TabletDevice(Base):
@@ -63,6 +180,19 @@ class TabletDevice(Base):
     last_seen_at_utc: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Admin registry facts (§03 device entity + §08 sync health).
+    asset_tag: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    community_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("communities.id"), nullable=True
+    )
+    custodian_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    roster_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_sync_at_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_queue_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    battery_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    storage_free_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ContentPackage(Base):
