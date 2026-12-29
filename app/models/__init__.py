@@ -232,6 +232,49 @@ class ContentPackage(Base):
     created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class Module(Base):
+    """Curriculum module registry — admin-controlled, seeded from the approved
+    master curriculum spec (audience tracks MIL / HUSBAND / PBW). Publishable
+    stays False until programme sign-off; MIL06 carries a hard clinical gate
+    enforced in the API layer, never just in data."""
+
+    __tablename__ = "modules"
+    __table_args__ = (UniqueConstraint("audience_track", "module_order"),)
+
+    module_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    audience_track: Mapped[str] = mapped_column(String(16))  # MIL | HUSBAND | PBW
+    title: Mapped[str] = mapped_column(String(200))
+    module_order: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32), default="draft")
+    # draft | review | published | retired
+    publishable: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class ModuleAsset(Base):
+    """Uploaded media asset attached to a module, per language. file_uri must
+    reference an already-uploaded file — the registry never fabricates media."""
+
+    __tablename__ = "module_assets"
+    __table_args__ = (UniqueConstraint("module_code", "asset_key", "language"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    module_code: Mapped[str] = mapped_column(String(16), ForeignKey("modules.module_code"))
+    asset_key: Mapped[str] = mapped_column(String(64))  # welcome_audio, story_video_p1...
+    asset_type: Mapped[str] = mapped_column(String(16))  # audio | video | image
+    language: Mapped[str] = mapped_column(String(16))  # samburu | sw
+    file_uri: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    duration_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class SyncedEntity(Base):
     """Idempotent landing table: INSERT ... ON CONFLICT (entity_uuid) DO NOTHING."""
 
