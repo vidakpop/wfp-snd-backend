@@ -7,7 +7,11 @@ POST /login in app/api/v1/admin_auth.py.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.security import password_policy_error
 
 
 class AdminLoginRequest(BaseModel):
@@ -61,6 +65,27 @@ class AdminMeResponse(BaseModel):
     email: str
     role: str
     mfa_enabled: bool
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=255)
+    new_password: str = Field(min_length=10, max_length=255)
+
+    # Policy (>=10 chars, upper + lower + digit) checked here so a weak
+    # new password is a 422 before any Argon2id work happens.
+    @field_validator("new_password")
+    @classmethod
+    def _new_password_policy(cls, value: str) -> str:
+        error = password_policy_error(value)
+        if error is not None:
+            raise ValueError(error)
+        return value
+
+
+class PasswordChangeResponse(BaseModel):
+    status: Literal["ok"]
 
 
 class LogoutResponse(BaseModel):

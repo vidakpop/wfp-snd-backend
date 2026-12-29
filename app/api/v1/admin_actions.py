@@ -36,6 +36,13 @@ from app.schemas.admin_programme import (
     DeviceOut,
     ResolveAlertRequest,
 )
+from app.services.audit import (
+    ALERT_ACKNOWLEDGED,
+    ALERT_RESOLVED,
+    DEVICE_RESTORED,
+    DEVICE_REVOKED,
+    record,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin-actions"])
 
@@ -129,6 +136,13 @@ async def acknowledge_alert(
         if owner:
             alert.owner = owner
         await _append_event(session, alert, "acknowledged", principal.subject, None)
+        await record(
+            session,
+            actor_email=principal.subject,
+            actor_role=principal.role,
+            action=ALERT_ACKNOWLEDGED,
+            target=alert.alert_code,
+        )
         try:
             await session.commit()
         except IntegrityError:  # pragma: no cover — defensive
@@ -163,6 +177,13 @@ async def resolve_alert(
         if note:
             alert.resolution_note = note
         await _append_event(session, alert, "resolved", principal.subject, note)
+        await record(
+            session,
+            actor_email=principal.subject,
+            actor_role=principal.role,
+            action=ALERT_RESOLVED,
+            target=alert.alert_code,
+        )
         await session.commit()
     elif changed_note:
         # Idempotent re-resolve updating the note — no extra lifecycle event.
@@ -223,6 +244,13 @@ async def revoke_device(
     device = await _get_device_or_404(device_id, session)
     if not device.revoked:
         device.revoked = True
+        await record(
+            session,
+            actor_email=principal.subject,
+            actor_role=principal.role,
+            action=DEVICE_REVOKED,
+            target=device.tablet_device_id,
+        )
         await session.commit()
         await session.refresh(device)
     return await _device_response(session, device)
@@ -241,6 +269,13 @@ async def restore_device(
     device = await _get_device_or_404(device_id, session)
     if device.revoked:
         device.revoked = False
+        await record(
+            session,
+            actor_email=principal.subject,
+            actor_role=principal.role,
+            action=DEVICE_RESTORED,
+            target=device.tablet_device_id,
+        )
         await session.commit()
         await session.refresh(device)
     return await _device_response(session, device)

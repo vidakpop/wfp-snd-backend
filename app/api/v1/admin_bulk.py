@@ -38,6 +38,7 @@ from app.schemas.admin_programme import (
     BulkImportResult,
     BulkRowResult,
 )
+from app.services.audit import BULK_IMPORT, record
 
 router = APIRouter(prefix="/admin", tags=["admin-bulk"])
 
@@ -167,6 +168,20 @@ async def bulk_facilitators(
                 BulkRowResult(row=i, status="error", code=code or None, error=str(exc))
             )
 
+    # One audit row per import (not per data row): counts in detail.
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=BULK_IMPORT,
+        target="facilitators",
+        detail={
+            "rows": len(rows),
+            "created": created,
+            "errors": len(rows) - created,
+        },
+    )
+    await session.commit()
     return BulkImportResult(
         created_count=created,
         error_count=len(rows) - created,
@@ -281,6 +296,21 @@ async def bulk_participants(
                 BulkRowResult(row=i, status="error", code=code or None, error=str(exc))
             )
 
+    # One audit row per import (not per data row): counts in detail.
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=BULK_IMPORT,
+        target="participants",
+        detail={
+            "rows": len(rows),
+            "created": created,
+            "updated": updated,
+            "errors": len(rows) - created - updated,
+        },
+    )
+    await session.commit()
     return BulkImportResult(
         created_count=created + updated,
         error_count=len(rows) - created - updated,
