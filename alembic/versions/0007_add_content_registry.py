@@ -72,8 +72,8 @@ def upgrade() -> None:
         sa.column("module_order", sa.Integer),
         sa.column("status", sa.String),
         sa.column("publishable", sa.Boolean),
-        sa.column("created_at_utc", sa.DateTime),
-        sa.column("updated_at_utc", sa.DateTime),
+        sa.column("created_at_utc", sa.DateTime(timezone=True)),
+        sa.column("updated_at_utc", sa.DateTime(timezone=True)),
     )
     op.bulk_insert(
         modules_table,
