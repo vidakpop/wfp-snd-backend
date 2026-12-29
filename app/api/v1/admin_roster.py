@@ -38,6 +38,7 @@ from app.schemas.admin_programme import (
     DeviceOut,
     FacilitatorListItem,
 )
+from app.services.audit import COMMUNITY_CREATED, COMMUNITY_PATCHED, DEVICE_ASSIGNED, record
 
 router = APIRouter(prefix="/admin", tags=["admin-roster"])
 
@@ -208,6 +209,13 @@ async def create_community(
         active=body.active,
     )
     session.add(community)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=COMMUNITY_CREATED,
+        target=community.community_code,
+    )
     await session.commit()
     await session.refresh(community)
     return await _community_out(session, community)
@@ -354,6 +362,7 @@ async def patch_community(
     if community is None:
         raise _missing("community", community_code)
     changed = False
+    changed_fields: list[str] = []
     for field in (
         "display_name",
         "county",
@@ -367,11 +376,20 @@ async def patch_community(
         if value is not None:
             setattr(community, field, value)
             changed = True
+            changed_fields.append(field)
     if not changed:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No editable fields supplied",
         )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=COMMUNITY_PATCHED,
+        target=community.community_code,
+        detail={"fields": changed_fields},
+    )
     await session.commit()
     await session.refresh(community)
     return await _community_out(session, community)
@@ -415,6 +433,17 @@ async def assign_device(
 
     device.community_id = community.id
     device.group_cohort_id = cohort.group_code if cohort else None
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=DEVICE_ASSIGNED,
+        target=device.tablet_device_id,
+        detail={
+            "community_code": community.community_code,
+            "group_code": cohort.group_code if cohort else None,
+        },
+    )
     await session.commit()
     await session.refresh(device)
 

@@ -17,6 +17,7 @@ from app.core.security import (
     Principal,
     require_admin_role,
 )
+from app.services.audit import EXPORT_GENERATED, record
 from app.services.excel_exports import (
     build_me_comprehensive,
     build_wfp_simplified,
@@ -45,6 +46,15 @@ async def report_wfp_simplified(
     """Monthly summary tab + coded participant log (codes only, §04)."""
     summary, participants = await gather_wfp_simplified_data(session)
     content = build_wfp_simplified(summary, participants)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=EXPORT_GENERATED,
+        target="wfp-simplified.xlsx",
+        detail={"report": "wfp_simplified"},
+    )
+    await session.commit()
     return Response(content=content, headers=_XLSX_HEADERS)
 
 
@@ -68,4 +78,13 @@ async def report_me_comprehensive(
         alerts=data["alerts"],
         alert_events=data["alert_events"],
     )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=EXPORT_GENERATED,
+        target="me-comprehensive.xlsx",
+        detail={"report": "me_comprehensive"},
+    )
+    await session.commit()
     return Response(content=content, headers=_XLSX_HEADERS)

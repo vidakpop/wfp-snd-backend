@@ -7,10 +7,12 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin_actions,
+    admin_audit,
     admin_auth,
     admin_bulk,
     admin_programme,
     admin_roster,
+    admin_staff,
     admin_stubs,
     device_auth,
     health,
@@ -26,6 +28,8 @@ for _r in (
     health.router,
     device_auth.router,
     admin_auth.router,
+    admin_staff.router,
+    admin_audit.router,
     admin_programme.router,
     admin_actions.router,
     admin_roster.router,

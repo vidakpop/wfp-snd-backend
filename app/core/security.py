@@ -76,6 +76,27 @@ def verify_password(hashed: str, plain: str) -> bool:
         return False
 
 
+# Admin password policy (auth ticket): >=10 chars, mixed case + a digit.
+PASSWORD_MIN_LENGTH = 10
+
+
+def password_policy_error(plain: str) -> str | None:
+    """Violation message for a non-compliant password, or None when it passes.
+
+    Shared by the self-service password change and the staff-create initial
+    password so both endpoints enforce (and phrase) one policy.
+    """
+    if len(plain) < PASSWORD_MIN_LENGTH:
+        return f"Password must be at least {PASSWORD_MIN_LENGTH} characters"
+    if not any(c.isupper() for c in plain):
+        return "Password must contain at least one uppercase letter"
+    if not any(c.islower() for c in plain):
+        return "Password must contain at least one lowercase letter"
+    if not any(c.isdigit() for c in plain):
+        return "Password must contain at least one digit"
+    return None
+
+
 # Constant dummy hash used to equalise login timing for unknown emails so
 # the login endpoint does not act as a user-enumeration oracle (the 401 for
 # an unknown email then costs the same Argon2id work as a wrong password).
