@@ -71,3 +71,27 @@ Copy `.env.example` → `.env`. Required in production:
 - Never rename/narrow/delete a synced JSON field (additive-only).
 - Never store participant names, raw MSISDNs or free-text clinical notes.
 - Phase stubs return `501` with their milestone — no silent fake success.
+
+## Security posture — accepted tradeoffs (documented deliberately)
+
+- **Admin JWTs are stateless with a 12h TTL** and are stored in the browser's
+  `localStorage` by the admin portal. There is no server-side session kill
+  switch: an XSS compromise of the portal yields a working admin token for up
+  to 12h. Accepted for now because the portal surface is small (no
+  user-rendered HTML, pinned deps); revisit with httpOnly cookies or a
+  `revoked_admin_tokens` table before internet-wide production hardening.
+- **Role changes lag up to token expiry** — `require_admin_role` validates the
+  JWT signature + role claim and does not re-read `admin_users`, so a demoted
+  admin keeps their powers until the token expires (≤12h).
+- **Lockout is per-email by design** — five failed logins lock *that account*
+  for 15 minutes. This is deliberately not IP-based (field deployments share
+  connections), which means a known admin email can be denial-of-serviced by
+  an attacker. Accepted; the lock auto-expires.
+- **The 423 lock response is an account-existence oracle** (needed for lockout
+  UX). Password verification timing is equalised for unknown emails
+  (`verify_unknown_account_password`), so timing no longer leaks existence;
+  the lock state itself still does.
+- **MFA challenge tokens are live for 5 minutes and are replayable** until
+  consumed (single-use consumption is tracked in the Notion security ticket);
+  failed MFA attempts count into the same 5-fail/15-min lockout as password
+  failures.

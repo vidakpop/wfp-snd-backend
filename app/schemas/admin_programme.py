@@ -1,0 +1,228 @@
+"""Pydantic v2 response schemas for the admin programme read API.
+
+Privacy invariants (admin brief §04):
+- Participant payloads expose ONLY code/cohort/language/active/ivr_opt_in/
+  consent timestamp — never surrogate ids or msisdn_hash.
+- No AdminUser field (password_hash, MFA secret) is ever exposed; alert
+  owners are staff roles, never personal names.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel
+
+SyncBand = Literal["active", "expected", "stale"]
+DeviceProfile = Literal["FACILITATOR", "HOUSEHOLD"]
+AlertSeverity = Literal["warning", "critical"]
+AlertStatus = Literal["open", "acknowledged", "resolved"]
+
+
+# ------------------------------------------------------------------ overview
+
+
+class DeviceBands(BaseModel):
+    active: int
+    expected: int
+    stale: int
+
+
+class DevicesOverview(BaseModel):
+    total: int
+    synced_30d: int
+    by_band: DeviceBands
+
+
+class CommunitiesOverview(BaseModel):
+    total: int
+    active: int
+
+
+class CohortsOverview(BaseModel):
+    total: int
+    by_audience: dict[str, int]
+
+
+class ParticipantsOverview(BaseModel):
+    total: int
+    active: int
+    ivr_opted_in: int
+
+
+class AlertsOverview(BaseModel):
+    open: int
+    acknowledged: int
+    resolved: int
+    critical_open: int
+
+
+class ProgrammeOverview(BaseModel):
+    devices: DevicesOverview
+    communities: CommunitiesOverview
+    cohorts: CohortsOverview
+    participants: ParticipantsOverview
+    alerts: AlertsOverview
+
+
+# ------------------------------------------------------------- communities
+
+
+class CommunityOut(BaseModel):
+    community_code: str
+    display_name: str
+    county: str | None
+    subcounty: str | None
+    ward: str | None
+    default_language: str
+    active: bool
+    notes: str | None
+    created_at_utc: datetime
+
+
+class CommunityListItem(CommunityOut):
+    cohort_count: int
+    device_count: int
+
+
+class AssignmentOut(BaseModel):
+    """Facilitator-assignment history row (§03: replacement/transfer kept)."""
+
+    facilitator_code: str
+    facilitator_name: str
+    cohort_code: str
+    valid_from: str
+    valid_to: str | None
+    is_current: bool
+    note: str | None
+
+
+class CohortOut(BaseModel):
+    group_code: str
+    cohort_name: str
+    audience: str
+    roster_size: int
+    active: bool
+    start_date: str | None
+    target_module: str | None
+    meeting_schedule: str | None
+    assignments: list[AssignmentOut]
+
+
+class DeviceOut(BaseModel):
+    tablet_device_id: str
+    device_profile: DeviceProfile
+    asset_tag: str | None
+    community_code: str | None
+    community_name: str | None
+    custodian_code: str | None
+    group_cohort_id: str | None
+    apk_version: str | None
+    active_package_version: str | None
+    roster_version: str | None
+    last_sync_at_utc: datetime | None
+    last_seen_at_utc: datetime | None
+    days_since_sync: int | None
+    sync_band: SyncBand
+    last_queue_rows: int | None
+    battery_pct: int | None
+    storage_free_gb: int | None
+    provisioned_at_utc: datetime
+    revoked: bool
+
+
+class CommunityDetail(BaseModel):
+    community: CommunityOut
+    cohorts: list[CohortOut]
+    devices: list[DeviceOut]
+
+
+# ----------------------------------------------------------------- cohorts
+
+
+class CohortListItem(BaseModel):
+    group_code: str
+    cohort_name: str
+    audience: str
+    community_code: str | None
+    community_name: str | None
+    roster_size: int
+    active: bool
+    start_date: str | None
+    target_module: str | None
+    meeting_schedule: str | None
+    facilitator_code: str | None
+    facilitator_name: str | None
+
+
+# ------------------------------------------------------------- participants
+
+
+class ParticipantOut(BaseModel):
+    """Coded participant — deliberately minimal (§04 privacy)."""
+
+    participant_code: str
+    cohort_code: str
+    preferred_language: str
+    active: bool
+    ivr_opt_in: bool
+    ivr_consent_at_utc: datetime | None
+
+
+class CohortRef(BaseModel):
+    group_code: str
+    cohort_name: str
+    audience: str
+
+
+class CommunityRef(BaseModel):
+    community_code: str
+    display_name: str
+
+
+class ParticipantDetail(BaseModel):
+    participant: ParticipantOut
+    cohort: CohortRef
+    community: CommunityRef | None
+
+
+# ------------------------------------------------------------ facilitators
+
+
+class FacilitatorListItem(BaseModel):
+    facilitator_code: str
+    display_name: str
+    status: str
+    languages: list[str]
+    device_id: str | None
+    # The schema has no facilitator.community column: community is derived
+    # from the facilitator's tablet (every facilitator owns exactly one).
+    community_code: str | None
+    community_name: str | None
+    cohort_codes: list[str]
+
+
+class FacilitatorDetail(BaseModel):
+    facilitator: FacilitatorListItem
+    assignments: list[AssignmentOut]
+    device: DeviceOut | None
+
+
+# ------------------------------------------------------------------ alerts
+
+
+class AlertOut(BaseModel):
+    alert_code: str
+    severity: AlertSeverity
+    alert_type: str
+    title: str
+    affected_kind: str
+    affected_ref: str
+    recommended_action: str | None
+    status: AlertStatus
+    owner: str | None
+    occurrences: int
+    first_occurred_at_utc: datetime
+    latest_occurred_at_utc: datetime
+    resolution_note: str | None

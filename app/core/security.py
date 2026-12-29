@@ -76,6 +76,19 @@ def verify_password(hashed: str, plain: str) -> bool:
         return False
 
 
+# Constant dummy hash used to equalise login timing for unknown emails so
+# the login endpoint does not act as a user-enumeration oracle (the 401 for
+# an unknown email then costs the same Argon2id work as a wrong password).
+# Computed once at import; never matches a real submitted password.
+_DUMMY_PASSWORD_HASH = hash_password("timing-equalisation-only-no-account")
+
+
+def verify_unknown_account_password(plain: str) -> None:
+    """Burn the same Argon2id cost as a real failed login for an unknown
+    email. Result is discarded by design."""
+    verify_password(_DUMMY_PASSWORD_HASH, plain)
+
+
 # ----------------------------------------------------------------- RBAC ----
 class Principal(BaseModel):
     subject: str
@@ -148,3 +161,95 @@ def sign_ack_token(
     settings = get_settings()
     message = f"{batch_uuid}|{received_at_utc.isoformat()}|{accepted}|{deduped}".encode()
     return hmac.new(settings.sync_ack_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+# ------------------------------------------- admin login lockout (auth ticket) ----
+# Pure helpers + constants appended by the backend-auth ticket; nothing above
+# this line is modified. The endpoint logic lives in app/api/v1/admin_auth.py.
+
+MAX_FAILED_LOGINS = 5
+LOCKOUT_DURATION = timedelta(minutes=15)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Coerce a possibly naive datetime to aware UTC.
+
+    SQLite (tests) returns naive datetimes for DateTime(timezone=True)
+    columns; Postgres (Neon, production) returns aware ones. Comparing an
+    aware `now()` against a naive stored value raises TypeError, so stored
+    timestamps are normalised here first.
+    """
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def is_locked_out(locked_until_utc: datetime | None, *, now: datetime | None = None) -> bool:
+    """True while locked_until_utc is in the future (account lockout active)."""
+    if locked_until_utc is None:
+        return False
+    now = now or datetime.now(UTC)
+    return _as_utc(locked_until_utc) > now
+
+
+def lockout_retry_after_seconds(
+    locked_until_utc: datetime | None, *, now: datetime | None = None
+) -> int:
+    """Seconds remaining until the lock expires (0 when no lock / expired)."""
+    if locked_until_utc is None:
+        return 0
+    now = now or datetime.now(UTC)
+    return max(0, int((_as_utc(locked_until_utc) - now).total_seconds()))
+
+
+def next_lockout_until(*, now: datetime | None = None) -> datetime:
+    """The locked_until_utc value written when the 5th consecutive failure trips the lock."""
+    return (now or datetime.now(UTC)) + LOCKOUT_DURATION
+
+
+# ------------------------------------------- MFA challenge tokens (auth ticket) ----
+# Short-lived, admin-secret-signed JWT that proves "password verified less
+# than 5 minutes ago"; the holder must still present a valid TOTP code.
+# The purpose claim stops a regular admin token being replayed as a challenge.
+
+MFA_CHALLENGE_PURPOSE = "mfa_challenge"
+MFA_CHALLENGE_TTL = timedelta(minutes=5)
+
+
+def create_mfa_challenge_token(email: str) -> str:
+    settings = get_settings()
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "sub": email,
+        "purpose": MFA_CHALLENGE_PURPOSE,
+        "iat": now,
+        "exp": now + MFA_CHALLENGE_TTL,
+    }
+    return jwt.encode(claims, settings.admin_jwt_secret, algorithm=_ALGO)
+
+
+# ------------------------------------------- TOTP helpers (auth ticket) ----
+TOTP_ISSUER = "WFP SND Admin"
+
+
+def generate_totp_secret() -> str:
+    """Fresh random base32 TOTP secret (pyotp, RFC 4226/6238 compliant)."""
+    import pyotp
+
+    return pyotp.random_base32()
+
+
+def totp_provisioning_uri(secret: str, email: str) -> str:
+    """otpauth:// URI for authenticator apps (QR code payload)."""
+    import pyotp
+
+    return pyotp.totp.TOTP(secret).provisioning_uri(name=email, issuer_name=TOTP_ISSUER)
+
+
+def verify_totp_code(secret: str, code: str) -> bool:
+    """Verify a 6-digit TOTP code.
+
+    valid_window=1 tolerates ±30s of clock drift between the admin's phone
+    and the server without opening a meaningful brute-force window.
+    """
+    import pyotp
+
+    return pyotp.totp.TOTP(secret).verify(code.strip(), valid_window=1)
