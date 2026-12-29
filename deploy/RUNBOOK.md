@@ -30,7 +30,7 @@ cd /srv/wfp-snd-backend
 
 # Python environment
 sudo -u wfp-snd python3.12 -m venv .venv
-sudo -u wfp-snd .venv/bin/pip install -e .
+sudo -u wfp-snd .venv/bin/pip install -r requirements.txt
 
 # Environment file — copy from .env.example and fill in:
 #   DATABASE_URL          (the Neon connection string)
