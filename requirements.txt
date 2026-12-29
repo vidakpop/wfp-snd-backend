@@ -1,0 +1,23 @@
+# Runtime dependencies — pinned to the versions verified green
+# (pytest 37/37 against real Neon) in this repo's venv.
+# Extras are load-bearing: sqlalchemy[asyncio] pulls greenlet,
+# uvicorn[standard] pulls the production server extras.
+# Install: python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Dev/test extras (pytest, ruff) stay in pyproject.toml: pip install -e ".[dev]"
+
+fastapi==0.169.1
+uvicorn[standard]==0.58.0
+sqlalchemy[asyncio]==2.1.10
+greenlet==3.5.6
+asyncpg==0.32.0
+aiosqlite==0.22.1
+alembic==1.20.1
+pydantic==2.14.4
+pydantic-settings==2.16.4
+orjson==3.13.0
+pyjwt==2.15.1
+argon2-cffi==25.1.0
+pyotp==2.12.5
+openpyxl==3.1.5
+pandas==3.1.2
+httpx==0.29.0
