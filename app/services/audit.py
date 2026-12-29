@@ -1,0 +1,58 @@
+"""Audit log capture — one row per security-relevant admin action.
+
+Pattern (single, consistent): `record()` only adds the row to the CALLER's
+session; the caller commits it in the same transaction as the state change
+it describes. An audit row therefore never outlives a rolled-back action,
+and it never commits half a change on its own.
+
+Action codes are stable API-facing strings — append new ones, never rename
+an existing code (the portal and exports match on them).
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import AuditLog
+
+# Stable action codes (open set — additive only).
+LOGIN_SUCCESS = "LOGIN_SUCCESS"
+LOGIN_FAILED = "LOGIN_FAILED"
+LOGOUT = "LOGOUT"
+PASSWORD_CHANGED = "PASSWORD_CHANGED"
+MFA_ENROLLED = "MFA_ENROLLED"
+MFA_VERIFIED = "MFA_VERIFIED"
+STAFF_CREATED = "STAFF_CREATED"
+STAFF_ROLE_CHANGED = "STAFF_ROLE_CHANGED"
+STAFF_SUSPENDED = "STAFF_SUSPENDED"
+STAFF_REACTIVATED = "STAFF_REACTIVATED"
+COMMUNITY_CREATED = "COMMUNITY_CREATED"
+COMMUNITY_PATCHED = "COMMUNITY_PATCHED"
+DEVICE_ASSIGNED = "DEVICE_ASSIGNED"
+DEVICE_REVOKED = "DEVICE_REVOKED"
+DEVICE_RESTORED = "DEVICE_RESTORED"
+BULK_IMPORT = "BULK_IMPORT"
+EXPORT_GENERATED = "EXPORT_GENERATED"
+ALERT_ACKNOWLEDGED = "ALERT_ACKNOWLEDGED"
+ALERT_RESOLVED = "ALERT_RESOLVED"
+
+
+async def record(
+    session: AsyncSession,
+    *,
+    actor_email: str,
+    actor_role: str,
+    action: str,
+    target: str | None = None,
+    detail: dict | None = None,
+) -> None:
+    """Queue one audit row on the caller's session (caller commits)."""
+    session.add(
+        AuditLog(
+            actor_email=actor_email,
+            actor_role=actor_role,
+            action=action,
+            target=target,
+            detail=detail,
+        )
+    )

@@ -58,6 +58,8 @@ class AdminUser(Base):
     locked_until_utc: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Staff lifecycle (admin-managed): suspended staff cannot log in.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -275,3 +277,25 @@ class SyncBatchRecord(Base):
     rows_rejected: Mapped[int] = mapped_column(Integer, default=0)
     payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     http_status: Mapped[str] = mapped_column(Integer, default=200)
+
+
+class AuditLog(Base):
+    """Platform audit trail — one row per security-relevant admin action.
+
+    Append-only: rows are written once and never updated or deleted; the
+    /admin/audit reader and the M&E export are the only consumers. detail
+    carries structured context (counts, field names, reasons) — never
+    credentials or participant PII (§04).
+    """
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    occurred_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+    actor_email: Mapped[str] = mapped_column(String(255))
+    actor_role: Mapped[str] = mapped_column(String(32))
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    target: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    detail: Mapped[dict | None] = mapped_column(JSONVariant, nullable=True)
