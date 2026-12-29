@@ -201,6 +201,21 @@ class TabletDevice(Base):
     storage_free_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class AlertEvent(Base):
+    """Audit trail for alert lifecycle actions (§13 incident history)."""
+
+    __tablename__ = "alert_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    alert_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("alert_records.id"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(24))  # acknowledged | resolved
+    actor_email: Mapped[str] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class ContentPackage(Base):
     __tablename__ = "content_packages"
 
