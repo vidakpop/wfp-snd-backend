@@ -6,6 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    admin_actions,
     admin_auth,
     admin_programme,
     admin_stubs,
@@ -24,6 +25,7 @@ for _r in (
     device_auth.router,
     admin_auth.router,
     admin_programme.router,
+    admin_actions.router,
     admin_stubs.router,
     sync.router,
     packages.router,

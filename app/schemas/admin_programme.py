@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 SyncBand = Literal["active", "expected", "stale"]
 DeviceProfile = Literal["FACILITATOR", "HOUSEHOLD"]
@@ -226,3 +226,25 @@ class AlertOut(BaseModel):
     first_occurred_at_utc: datetime
     latest_occurred_at_utc: datetime
     resolution_note: str | None
+
+
+class AcknowledgeAlertRequest(BaseModel):
+    """Optional owner label shown in the alert queue."""
+
+    owner: str | None = Field(default=None, max_length=64)
+
+
+class ResolveAlertRequest(BaseModel):
+    """Optional closing note recorded with the resolution event."""
+
+    resolution_note: str | None = Field(default=None, max_length=2000)
+
+
+class AlertEventOut(BaseModel):
+    """One lifecycle action on an alert — the incident history."""
+
+    id: str
+    action: Literal["acknowledged", "resolved"]
+    actor_email: str
+    note: str | None
+    created_at_utc: datetime
