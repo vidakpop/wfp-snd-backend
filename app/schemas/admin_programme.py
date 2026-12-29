@@ -248,3 +248,48 @@ class AlertEventOut(BaseModel):
     actor_email: str
     note: str | None
     created_at_utc: datetime
+
+# ------------------------------------------------- roster write requests ----
+
+CODE_FIELD = Field(min_length=3, max_length=32, pattern=r"^[A-Z0-9-]+$")
+
+
+class CreateFacilitatorRequest(BaseModel):
+    facilitator_code: str = CODE_FIELD
+    display_name: str = Field(min_length=1, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    languages: str = Field(default="samburu", max_length=120)
+    status: Literal["active", "on_leave"] = "active"
+    device_id: str | None = Field(default=None, max_length=32)
+
+
+class CreateCommunityRequest(BaseModel):
+    community_code: str = CODE_FIELD
+    display_name: str = Field(min_length=1, max_length=120)
+    county: str | None = Field(default=None, max_length=64)
+    subcounty: str | None = Field(default=None, max_length=64)
+    ward: str | None = Field(default=None, max_length=64)
+    default_language: str = Field(default="samburu", max_length=16)
+    notes: str | None = None
+    active: bool = True
+
+
+class CreateCohortRequest(BaseModel):
+    group_code: str = CODE_FIELD
+    audience: Literal["MIL", "HUSBAND", "PBW"]
+    cohort_name: str = Field(min_length=1, max_length=120)
+    start_date: str | None = Field(default=None, max_length=16)
+    target_module: str | None = Field(default=None, max_length=32)
+    meeting_schedule: str | None = Field(default=None, max_length=120)
+    roster_size: int = Field(default=0, ge=0)
+    active: bool = True
+    # Initial facilitator assignment (optional — can be assigned later).
+    facilitator_code: str | None = Field(default=None, max_length=32)
+    valid_from: str | None = Field(default=None, max_length=16)
+
+
+class AssignFacilitatorRequest(BaseModel):
+    facilitator_code: str = Field(min_length=3, max_length=32)
+    valid_from: str = Field(min_length=1, max_length=16)
+    valid_to: str | None = Field(default=None, max_length=16)
+    note: str | None = Field(default=None, max_length=255)
