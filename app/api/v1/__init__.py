@@ -1,0 +1,33 @@
+"""API v1 router assembly. Domain modules own their routes; this file
+only wires them together (additive-only)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from app.api.v1 import (
+    admin_auth,
+    admin_programme,
+    admin_stubs,
+    device_auth,
+    health,
+    ivr,
+    packages,
+    reports,
+    sync,
+)
+
+router = APIRouter()
+
+for _r in (
+    health.router,
+    device_auth.router,
+    admin_auth.router,
+    admin_programme.router,
+    admin_stubs.router,
+    sync.router,
+    packages.router,
+    reports.router,
+    ivr.router,
+):
+    router.include_router(_r)
