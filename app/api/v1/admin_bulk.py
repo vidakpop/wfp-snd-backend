@@ -4,7 +4,9 @@ Contract:
 - Header contract = the portal upload templates (required columns
   validated server-side; the portal also validates client-side).
 - Per-row results: one row never blocks the file — every row is
-  reported as created/error with the server's reason.
+  reported as created/updated/error with the server's reason.
+  Participant codes are upsert keys: re-importing the same file
+  updates in place and creates zero duplicates.
 - Privacy (§04/KDPA): a `pin` column is rejected outright; IVR phone
   numbers are stored only as salted hashes, and consent (ivr_opt_in)
   is NEVER assumed from an import — it is recorded separately.
@@ -196,6 +198,7 @@ async def bulk_participants(
     settings = get_settings()
     results: list[BulkRowResult] = []
     created = 0
+    updated = 0
 
     for i, row in enumerate(rows, start=2):
         code = row["participant_code"]
@@ -227,12 +230,6 @@ async def bulk_participants(
                 )
             if row["status"] not in {"active", "inactive"}:
                 raise ValueError("status must be active or inactive")
-            dup = await session.scalar(
-                select(Participant).where(Participant.participant_code == code)
-            )
-            if dup is not None:
-                raise ValueError(f"participant {code!r} already exists")
-
             msisdn_hash = None
             phone = row.get("ivr_phone") or None
             if phone:
@@ -240,6 +237,27 @@ async def bulk_participants(
                 msisdn_hash = hashlib.sha256(
                     f"{settings.msisdn_hash_salt}:{digits}".encode()
                 ).hexdigest()
+
+            # Upsert by participant_code (§04 upsert key): re-importing
+            # the same file updates in place — zero duplicates created.
+            existing = await session.scalar(
+                select(Participant).where(Participant.participant_code == code)
+            )
+            if existing is not None:
+                existing.cohort_id = cohort.id
+                existing.preferred_language = row["language"] or "samburu"
+                existing.active = row["status"] == "active"
+                if msisdn_hash is not None:
+                    existing.msisdn_hash = msisdn_hash
+                if row.get("internal_reference"):
+                    existing.internal_reference = row["internal_reference"]
+                # ivr_opt_in NEVER touched by an import (consent is separate)
+                await session.commit()
+                updated += 1
+                results.append(
+                    BulkRowResult(row=i, status="updated", code=code, error=None)
+                )
+                continue
 
             session.add(
                 Participant(
@@ -264,7 +282,7 @@ async def bulk_participants(
             )
 
     return BulkImportResult(
-        created_count=created,
-        error_count=len(rows) - created,
+        created_count=created + updated,
+        error_count=len(rows) - created - updated,
         rows=results,
     )
