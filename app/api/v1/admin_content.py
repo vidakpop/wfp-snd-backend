@@ -550,7 +550,8 @@ async def upload_asset(
                     oversize = True
                     break
                 await out.write(chunk)
-        completed = True
+        if not oversize:
+            completed = True
     finally:
         await file.close()
         if not completed:
