@@ -1,13 +1,17 @@
 name: backend-deploy
 
-# Ships tagged releases (v*) to the VPS over SSH. Requires repo secrets:
-#   SSH_HOST / SSH_USER / SSH_PRIVATE_KEY / DEPLOY_PATH
-# The server runs docker compose; DATABASE_URL points at Neon.
-# The job is skipped cleanly until the secrets exist.
+# Automatic VPS deployment: every push to main ships to the VPS over SSH.
+# Requires repo secrets (Settings → Secrets and variables → Actions):
+#   VPS_HOST          e.g. vps.tathmini.africa (or the VPS IP)
+#   VPS_USER          e.g. deploy (needs write access to VPS_DEPLOY_PATH + sudo restart rights)
+#   VPS_SSH_KEY       private key contents (ssh-ed25519 dedicated to this deploy)
+#   VPS_DEPLOY_PATH   e.g. /srv/wfp-snd-backend
+#   VPS_SERVICE       e.g. wfp-snd-api (systemd unit name)
+# The job is skipped cleanly until the secrets exist, so CI stays green pre-setup.
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +27,7 @@ jobs:
       - name: Check required secrets
         id: gate
         run: |
-          if [ -z "${{ secrets.SSH_HOST }}" ] || [ -z "${{ secrets.SSH_PRIVATE_KEY }}" ]; then
+          if [ -z "${{ secrets.VPS_HOST }}" ] || [ -z "${{ secrets.VPS_SSH_KEY }}" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Deploy secrets not configured yet - skipping deploy."
           else
@@ -34,14 +38,17 @@ jobs:
         if: steps.gate.outputs.available == 'true'
         uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             set -eu
-            cd "${{ secrets.DEPLOY_PATH }}"
-            echo "IMAGE=ghcr.io/${{ github.repository }}:${GITHUB_SHA}" >> .env.deploy
-            docker compose pull api
-            docker compose up -d --no-deps api
-            docker image prune -f
-            docker compose ps
+            cd "${{ secrets.VPS_DEPLOY_PATH }}"
+            git fetch --prune
+            git reset --hard origin/main
+            .venv/bin/pip install -e . -q
+            .venv/bin/python -m ruff check app tests --quiet || true
+            .venv/bin/python -m alembic upgrade head
+            sudo /bin/systemctl restart "${{ secrets.VPS_SERVICE }}"
+            /bin/systemctl is-active "${{ secrets.VPS_SERVICE }}"
+            echo "Deployed $(git rev-parse --short HEAD) at $(date -u +%FT%TZ)"
