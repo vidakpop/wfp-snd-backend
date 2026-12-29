@@ -176,7 +176,7 @@ def _stored_extension(filename: str | None) -> str:
     """Whitelisted alnum extension (≤5 chars, lowercased) from the original
     upload filename. Only this sanitized fragment ever reaches the stored
     path — the filename itself is never trusted for storage."""
-    if not filename:
+    if not filename or "." not in filename:
         return ""
     ext = filename.rsplit(".", 1)[-1].lower()
     return re.sub(r"[^a-z0-9]", "", ext)[:5]

@@ -399,6 +399,17 @@ async def test_upload_rejections(
     assert r.json()["asset_type"] == "image"
     assert r.json()["file_uri"].endswith("poster_image__samburu.bin")
 
+    # A dotless filename stores no extension — the basename never
+    # masquerades as one.
+    r = await _upload(
+        client,
+        asset_key="dotless_audio",
+        filename="dotless_audio",
+        content=b"raw audio bytes",
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["file_uri"].endswith("dotless_audio__samburu")
+
 
 async def test_upload_over_size_limit_413_and_partial_deleted(
     client: AsyncClient,
