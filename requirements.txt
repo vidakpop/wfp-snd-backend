@@ -20,3 +20,5 @@ pyotp==2.12.5
 openpyxl==3.1.5
 pandas==3.1.2
 httpx==0.29.0
+# Multipart/form-data parsing for the module asset upload endpoint.
+python-multipart==0.0.37

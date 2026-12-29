@@ -51,6 +51,13 @@ class AssetOut(BaseModel):
     updated_at_utc: datetime
 
 
+class AssetListItem(AssetOut):
+    # One asset row joined to its module (GET /admin/assets) so the portal
+    # can render the module title/audience without a second round-trip.
+    module_title: str
+    audience_track: AudienceTrack
+
+
 class ModuleDetail(BaseModel):
     # Full module record incl. its assets (sorted by asset_key, language).
     module_code: str
