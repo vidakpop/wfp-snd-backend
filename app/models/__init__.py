@@ -156,14 +156,20 @@ class AlertRecord(Base):
     severity: Mapped[str] = mapped_column(String(16))  # warning | critical
     alert_type: Mapped[str] = mapped_column(String(64))
     title: Mapped[str] = mapped_column(String(200))
-    affected_kind: Mapped[str] = mapped_column(String(24))  # device | group | community | module | ivr | data_quality
+    affected_kind: Mapped[str] = mapped_column(String(24))
+    # device | group | community | module | ivr | data_quality
     affected_ref: Mapped[str] = mapped_column(String(48))
     recommended_action: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(24), default="open")  # open | acknowledged | resolved
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    # open | acknowledged | resolved
     owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
-    first_occurred_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    latest_occurred_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    first_occurred_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    latest_occurred_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

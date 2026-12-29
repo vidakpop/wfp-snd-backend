@@ -23,10 +23,26 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     # --- AdminUser: MFA (TOTP) + server-side lockout -----------------------
     op.add_column("admin_users", sa.Column("mfa_secret", sa.String(64), nullable=True))
-    op.add_column("admin_users", sa.Column("mfa_enabled", sa.Boolean(), nullable=False, server_default=sa.text("false")))
-    op.add_column("admin_users", sa.Column("mfa_enrolled_at_utc", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("admin_users", sa.Column("failed_login_count", sa.Integer(), nullable=False, server_default=sa.text("0")))
-    op.add_column("admin_users", sa.Column("locked_until_utc", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(
+        "admin_users",
+        sa.Column("mfa_enabled", sa.Boolean(), nullable=False,
+                  server_default=sa.text("false")),
+    )
+    op.add_column(
+        "admin_users",
+        sa.Column("mfa_enrolled_at_utc", sa.DateTime(timezone=True),
+                  nullable=True),
+    )
+    op.add_column(
+        "admin_users",
+        sa.Column("failed_login_count", sa.Integer(), nullable=False,
+                  server_default=sa.text("0")),
+    )
+    op.add_column(
+        "admin_users",
+        sa.Column("locked_until_utc", sa.DateTime(timezone=True),
+                  nullable=True),
+    )
 
     # --- Communities / cohorts ---------------------------------------------
     op.create_table(
@@ -37,7 +53,8 @@ def upgrade() -> None:
         sa.Column("county", sa.String(64), nullable=True),
         sa.Column("subcounty", sa.String(64), nullable=True),
         sa.Column("ward", sa.String(64), nullable=True),
-        sa.Column("default_language", sa.String(16), nullable=False, server_default=sa.text("'samburu'")),
+        sa.Column("default_language", sa.String(16), nullable=False,
+                  server_default=sa.text("'samburu'")),
         sa.Column("notes", sa.Text(), nullable=True),
         sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("created_at_utc", sa.DateTime(timezone=True), nullable=False),
@@ -59,11 +76,25 @@ def upgrade() -> None:
 
     # --- Devices: registry facts -------------------------------------------
     op.add_column("tablet_devices", sa.Column("asset_tag", sa.String(32), nullable=True))
-    op.add_column("tablet_devices", sa.Column("community_id", sa.String(36), sa.ForeignKey("communities.id"), nullable=True))
+    op.add_column(
+        "tablet_devices",
+        sa.Column("community_id", sa.String(36),
+                  sa.ForeignKey("communities.id"), nullable=True),
+    )
     op.add_column("tablet_devices", sa.Column("custodian_code", sa.String(32), nullable=True))
-    op.add_column("tablet_devices", sa.Column("roster_version", sa.String(32), nullable=True))
-    op.add_column("tablet_devices", sa.Column("last_sync_at_utc", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("tablet_devices", sa.Column("last_queue_rows", sa.Integer(), nullable=True))
+    op.add_column(
+        "tablet_devices",
+        sa.Column("roster_version", sa.String(32), nullable=True),
+    )
+    op.add_column(
+        "tablet_devices",
+        sa.Column("last_sync_at_utc", sa.DateTime(timezone=True),
+                  nullable=True),
+    )
+    op.add_column(
+        "tablet_devices",
+        sa.Column("last_queue_rows", sa.Integer(), nullable=True),
+    )
     op.add_column("tablet_devices", sa.Column("battery_pct", sa.Integer(), nullable=True))
     op.add_column("tablet_devices", sa.Column("storage_free_gb", sa.Integer(), nullable=True))
 
@@ -76,14 +107,18 @@ def upgrade() -> None:
         sa.Column("email", sa.String(255), nullable=True),
         sa.Column("languages", sa.String(120), nullable=False, server_default=sa.text("'samburu'")),
         sa.Column("status", sa.String(32), nullable=False, server_default=sa.text("'active'")),
-        sa.Column("device_id", sa.String(32), sa.ForeignKey("tablet_devices.tablet_device_id"), nullable=True),
-        sa.Column("login_provisioning", sa.String(32), nullable=False, server_default=sa.text("'tablet_only'")),
+        sa.Column("device_id", sa.String(32),
+                  sa.ForeignKey("tablet_devices.tablet_device_id"),
+                  nullable=True),
+        sa.Column("login_provisioning", sa.String(32), nullable=False,
+                  server_default=sa.text("'tablet_only'")),
         sa.Column("created_at_utc", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_table(
         "facilitator_assignments",
         sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("facilitator_id", sa.String(36), sa.ForeignKey("facilitators.id"), nullable=False),
+        sa.Column("facilitator_id", sa.String(36),
+                  sa.ForeignKey("facilitators.id"), nullable=False),
         sa.Column("cohort_id", sa.String(36), sa.ForeignKey("cohorts.id"), nullable=False),
         sa.Column("valid_from", sa.String(16), nullable=False),
         sa.Column("valid_to", sa.String(16), nullable=True),
@@ -95,7 +130,8 @@ def upgrade() -> None:
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("participant_code", sa.String(48), nullable=False, unique=True, index=True),
         sa.Column("cohort_id", sa.String(36), sa.ForeignKey("cohorts.id"), nullable=False),
-        sa.Column("preferred_language", sa.String(16), nullable=False, server_default=sa.text("'samburu'")),
+        sa.Column("preferred_language", sa.String(16), nullable=False,
+                  server_default=sa.text("'samburu'")),
         sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("ivr_opt_in", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("ivr_consent_at_utc", sa.DateTime(timezone=True), nullable=True),
