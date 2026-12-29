@@ -13,3 +13,6 @@ build/
 htmlcov/
 .coverage
 backups/
+
+# Uploaded module assets (ASSET_STORAGE_DIR default) — runtime data, never source.
+var/

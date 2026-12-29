@@ -12,7 +12,17 @@ Contract:
 - Assets reference uploaded files by URI + sha256 (64 hex chars); upserts
   key on (module_code, asset_key, language) so re-uploading a language
   variant updates in place instead of duplicating. Media is never
-  fabricated here — the file must already exist at file_uri.
+  fabricated here — the file must already exist at file_uri. Two paths
+  keep that true: POST .../assets/upload streams a multipart file to the
+  VPS disk (asset_storage_dir) chunk-by-chunk — never slurped into
+  memory — hashing sha256 + counting size on the fly, with a hard cap
+  (asset_upload_max_bytes, 413 + partial-file cleanup when exceeded);
+  POST .../assets (JSON) remains the bookkeeping endpoint for files that
+  already live somewhere reachable. The stored filename is deterministic
+  (<asset_key>__<language><ext>, ext whitelisted alnum ≤5 chars), so the
+  client filename never touches the path and traversal is impossible.
+  Duration extraction is out of scope (no ffprobe dependency): uploaded
+  rows carry duration_sec=None until a later story fills it.
 - Publish requires status='review' + publishable + at least one asset,
   then mints a content_packages row (the device-facing /packages/latest
   reads that table) with the sha256 of a canonical JSON manifest.
@@ -24,12 +34,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import secrets
 from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from anyio import open_file, to_thread
+from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.security import (
     ROLE_ADMIN,
@@ -39,6 +55,7 @@ from app.core.security import (
 )
 from app.models import ContentPackage, Module, ModuleAsset
 from app.schemas.admin_content import (
+    AssetListItem,
     AssetOut,
     AssetUpsertRequest,
     AudienceTrack,
@@ -64,6 +81,41 @@ router = APIRouter(prefix="/admin", tags=["admin-content"])
 # Reads open to both admin roles; writes are ADMIN only.
 _admin_read = require_admin_role(ROLE_ADMIN, ROLE_ME_READONLY)
 _admin_write = require_admin_role(ROLE_ADMIN)
+
+# Uploads stream to disk in 1 MiB chunks — the file is never held in memory.
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+# Same closed sets the JSON upsert enforces via pydantic Literals; the
+# multipart path validates them by hand so form input gets the same
+# honest 422s, never a silent default.
+_ASSET_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+_LANGUAGES = ("samburu", "sw")
+_ASSET_TYPES = ("audio", "video", "image")
+
+# Content types the file endpoint serves, best-effort from the stored
+# extension; unknown extensions fall back to the asset_type family default.
+_MEDIA_TYPES_BY_EXT = {
+    "mp3": "audio/mpeg",
+    "m4a": "audio/mp4",
+    "aac": "audio/aac",
+    "wav": "audio/wav",
+    "ogg": "audio/ogg",
+    "opus": "audio/ogg",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mov": "video/quicktime",
+    "mkv": "video/x-matroska",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
+_MEDIA_TYPE_BY_FAMILY = {
+    "audio": "audio/mpeg",
+    "video": "video/mp4",
+    "image": "image/png",
+}
 
 
 # --------------------------------------------------------------- helpers ----
@@ -118,6 +170,35 @@ def _asset_out(asset: ModuleAsset) -> AssetOut:
         size_bytes=asset.size_bytes,
         updated_at_utc=asset.updated_at_utc,
     )
+
+
+def _stored_extension(filename: str | None) -> str:
+    """Whitelisted alnum extension (≤5 chars, lowercased) from the original
+    upload filename. Only this sanitized fragment ever reaches the stored
+    path — the filename itself is never trusted for storage."""
+    if not filename:
+        return ""
+    ext = filename.rsplit(".", 1)[-1].lower()
+    return re.sub(r"[^a-z0-9]", "", ext)[:5]
+
+
+def _stored_file_uri(module_code: str, file_name: str) -> str:
+    """The registry-facing relative storage path, e.g. var/assets/MIL01/x__sw.mp3."""
+    return str(PurePosixPath(get_settings().asset_storage_dir, module_code, file_name))
+
+
+def _local_asset_path(file_uri: str) -> Path | None:
+    """Resolve a file_uri to a disk path, but only when it lands inside the
+    configured asset storage directory. External URIs (https CDN links
+    registered through the JSON endpoint) and traversal attempts both
+    return None — this endpoint serves local storage and nothing else."""
+    try:
+        candidate = Path(file_uri).resolve()
+        if candidate.is_relative_to(Path(get_settings().asset_storage_dir).resolve()):
+            return candidate
+    except OSError:
+        return None
+    return None
 
 
 async def _module_detail(session: AsyncSession, module: Module) -> ModuleDetail:
@@ -384,6 +465,169 @@ async def upsert_asset(
     return _asset_out(asset)
 
 
+@router.post(
+    "/modules/{module_code}/assets/upload",
+    response_model=AssetOut,
+    status_code=status.HTTP_201_CREATED,
+    summary=(
+        "Upload an asset file to VPS disk and register it (ADMIN only; "
+        "streamed to asset_storage_dir, sha256 + size computed on the fly)"
+    ),
+)
+async def upload_asset(
+    module_code: str,
+    file: UploadFile,
+    response: Response,
+    asset_key: str = Form(...),
+    language: str = Form(...),
+    asset_type: str | None = Form(default=None),
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> AssetOut:
+    # Closed-set validation the JSON endpoint gets from pydantic; form input
+    # gets the same honest 422s here, never a silent default.
+    if not _ASSET_KEY_RE.fullmatch(asset_key):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "asset_key must be 1-64 characters of lowercase letters, "
+                f"digits or underscores (got {asset_key!r})"
+            ),
+        )
+    if language not in _LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"unsupported language {language!r} — must be 'samburu' or 'sw'",
+        )
+    if asset_type is None:
+        # Derived from the content-type prefix; anything else is an honest 422.
+        content_type = file.content_type or ""
+        asset_type = (
+            content_type.split("/", 1)[0] if "/" in content_type else ""
+        )
+        if asset_type not in _ASSET_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"cannot derive asset_type from content-type {file.content_type!r} "
+                    "— upload an audio/*, video/* or image/* file, or supply "
+                    "asset_type (audio|video|image)"
+                ),
+            )
+    elif asset_type not in _ASSET_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"unsupported asset_type {asset_type!r} — must be audio, video or image",
+        )
+
+    module = await _get_module_or_404(session, module_code)
+    settings = get_settings()
+    extension = _stored_extension(file.filename)
+    # Deterministic stored path — only validated asset_key/language and the
+    # whitelisted extension reach it, so the client filename can never
+    # traverse. Uploaded to a .part sibling first so a failed upload never
+    # destroys the file an existing row still points at.
+    stored_name = f"{asset_key}__{language}" + (f".{extension}" if extension else "")
+    module_dir = Path(settings.asset_storage_dir) / module.module_code
+    partial_path = module_dir / f".{stored_name}.{secrets.token_hex(8)}.part"
+    final_path = module_dir / stored_name
+    file_uri = _stored_file_uri(module.module_code, stored_name)
+
+    await to_thread.run_sync(
+        lambda: module_dir.mkdir(parents=True, exist_ok=True)
+    )
+    max_bytes = settings.asset_upload_max_bytes
+    digest = hashlib.sha256()
+    size_bytes = 0
+    oversize = False
+    completed = False
+    try:
+        async with await open_file(partial_path, "wb") as out:
+            while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+                size_bytes += len(chunk)
+                digest.update(chunk)
+                if size_bytes > max_bytes:
+                    oversize = True
+                    break
+                await out.write(chunk)
+        completed = True
+    finally:
+        await file.close()
+        if not completed:
+            # Never leave a partial file behind: oversize, client disconnect
+            # or an I/O error all discard what was streamed so far.
+            await to_thread.run_sync(lambda: partial_path.unlink(missing_ok=True))
+    if oversize:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"uploaded file exceeds the {max_bytes}-byte "
+                f"({max_bytes // (1024 * 1024)} MiB) limit — at least "
+                f"{size_bytes} bytes received; the partial file was discarded"
+            ),
+        )
+    # All bytes on disk: promote the partial file to its final name.
+    await to_thread.run_sync(partial_path.replace, final_path)
+
+    asset = await session.scalar(
+        select(ModuleAsset).where(
+            ModuleAsset.module_code == module.module_code,
+            ModuleAsset.asset_key == asset_key,
+            ModuleAsset.language == language,
+        )
+    )
+    created = asset is None
+    old_uri = None if asset is None else asset.file_uri
+    if asset is None:
+        asset = ModuleAsset(
+            module_code=module.module_code,
+            asset_key=asset_key,
+            asset_type=asset_type,
+            language=language,
+            file_uri=file_uri,
+            sha256=digest.hexdigest(),
+            duration_sec=None,  # Duration extraction is out of scope (no ffprobe)
+            size_bytes=size_bytes,
+        )
+        session.add(asset)
+    else:
+        # Upsert key stays fixed; the media facts are replaced in place —
+        # including duration_sec (a stale duration for a replaced file
+        # would be a lie; it goes back to unknown until measured again).
+        asset.asset_type = asset_type
+        asset.file_uri = file_uri
+        asset.sha256 = digest.hexdigest()
+        asset.duration_sec = None
+        asset.size_bytes = size_bytes
+        response.status_code = status.HTTP_200_OK
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=ASSET_UPSERTED,
+        target=module.module_code,
+        detail={
+            "asset_key": asset_key,
+            "language": language,
+            "created": created,
+        },
+    )
+    await session.commit()
+    await session.refresh(asset)
+
+    # Post-commit cleanup: when the upsert moved the file to a new path, the
+    # old stored file is stale. Only files inside asset storage are touched
+    # (an old external URI is left alone), and only after the new row is
+    # durable — a failure here leaves an orphan, never a broken reference.
+    if old_uri is not None and old_uri != file_uri:
+        old_path = _local_asset_path(old_uri)
+        if old_path is not None:
+            await to_thread.run_sync(lambda: old_path.unlink(missing_ok=True))
+
+    return _asset_out(asset)
+
+
 @router.delete(
     "/modules/{module_code}/assets/{asset_id}",
     summary="Remove an asset from a module (ADMIN only)",
@@ -418,6 +662,92 @@ async def delete_asset(
     )
     await session.commit()
     return {"status": "ok"}
+
+
+@router.get(
+    "/assets",
+    response_model=list[AssetListItem],
+    summary=(
+        "All registered assets across modules (both admin roles; "
+        "updated_at_utc desc, limit 200)"
+    ),
+)
+async def list_assets(
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> list[AssetListItem]:
+    rows = (
+        await session.execute(
+            select(ModuleAsset, Module)
+            .join(Module, ModuleAsset.module_code == Module.module_code)
+            .order_by(
+                ModuleAsset.updated_at_utc.desc(),
+                ModuleAsset.module_code,
+                ModuleAsset.asset_key,
+                ModuleAsset.language,
+            )
+            .limit(200)
+        )
+    ).all()
+    return [
+        AssetListItem(
+            id=asset.id,
+            module_code=asset.module_code,
+            module_title=module.title,
+            audience_track=module.audience_track,  # type: ignore[arg-type]  # DB values
+            asset_key=asset.asset_key,
+            asset_type=asset.asset_type,  # type: ignore[arg-type]  # DB values
+            language=asset.language,  # type: ignore[arg-type]  # DB values
+            file_uri=asset.file_uri,
+            sha256=asset.sha256,
+            duration_sec=asset.duration_sec,
+            size_bytes=asset.size_bytes,
+            updated_at_utc=asset.updated_at_utc,
+        )
+        for asset, module in rows
+    ]
+
+
+@router.get(
+    "/assets/{asset_id}/file",
+    response_class=FileResponse,
+    summary="Stream an asset's stored file bytes (both admin roles; local storage only)",
+)
+async def get_asset_file(
+    asset_id: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> FileResponse:
+    asset = await session.get(ModuleAsset, asset_id)
+    if asset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"asset {asset_id!r} not found",
+        )
+    # Only ever serve files inside asset storage — external URIs (JSON
+    # endpoint) and traversal-shaped URIs are refused, not read from disk.
+    path = _local_asset_path(asset.file_uri)
+    if path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"asset {asset_id!r} has no file on local storage "
+                f"(file_uri {asset.file_uri!r})"
+            ),
+        )
+    if not await to_thread.run_sync(path.is_file):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"asset file for {asset_id!r} is missing on disk "
+                f"(expected at {asset.file_uri!r})"
+            ),
+        )
+    media_type = _MEDIA_TYPES_BY_EXT.get(
+        path.suffix.lstrip(".").lower(),
+        _MEDIA_TYPE_BY_FAMILY.get(asset.asset_type, "application/octet-stream"),
+    )
+    return FileResponse(path, media_type=media_type, filename=path.name)
 
 
 # --------------------------------------------------------------- publish ----

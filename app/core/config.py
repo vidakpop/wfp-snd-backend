@@ -34,6 +34,14 @@ class Settings(BaseSettings):
 
     sync_rate_limit_per_minute: int = 30
 
+    # Module asset storage — VPS local disk behind the API (WFP-EP-1).
+    # Relative paths resolve against the process working directory; the
+    # directory is created lazily at first write and must persist across
+    # deploys (never point it at /tmp or an ephemeral container layer).
+    asset_storage_dir: str = "var/assets"
+    # Hard cap on a single asset upload; bytes past this are 413'd.
+    asset_upload_max_bytes: int = 200 * 1024 * 1024  # 200 MiB
+
     @property
     def async_database_url(self) -> str:
         """Normalise the Neon/libpq URL into the asyncpg (or aiosqlite) driver form.
