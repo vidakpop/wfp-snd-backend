@@ -53,7 +53,14 @@ from app.core.security import (
     Principal,
     require_admin_role,
 )
-from app.models import ContentPackage, Language, Module, ModuleAsset, ModuleGame
+from app.models import (
+    ContentPackage,
+    Language,
+    Module,
+    ModuleAsset,
+    ModuleGame,
+    ModuleScreen,
+)
 from app.schemas.admin_content import (
     GAME_LABELS,
     AssetListItem,
@@ -71,6 +78,9 @@ from app.schemas.admin_content import (
     ModuleListItem,
     ModulePatchRequest,
     PublishResult,
+    ScreenOut,
+    ScreenSlotOut,
+    SlotCoverage,
 )
 from app.schemas.admin_programme import DeleteResult
 from app.services.audit import (
@@ -103,11 +113,14 @@ _UPLOAD_CHUNK_BYTES = 1024 * 1024
 # honest 422s, never a silent default.
 _ASSET_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 _LANGUAGES = ("samburu", "sw")
-_ASSET_TYPES = ("audio", "video", "image")
+_ASSET_TYPES = ("audio", "video", "image", "document")
 
 # Content types the file endpoint serves, best-effort from the stored
 # extension; unknown extensions fall back to the asset_type family default.
 _MEDIA_TYPES_BY_EXT = {
+    "pdf": "application/pdf",
+    "vtt": "text/vtt",
+    "txt": "text/plain",
     "mp3": "audio/mpeg",
     "m4a": "audio/mp4",
     "aac": "audio/aac",
@@ -1046,6 +1059,77 @@ async def delete_module_game(
     await session.delete(game)
     await session.commit()
     return DeleteResult(entity="game", code=f"{module.module_code}/{game.game_code}")
+
+
+# ------------------------------------------------------- module screens ----
+
+
+@router.get(
+    "/modules/{module_code}/screens",
+    response_model=list[ScreenOut],
+    summary="The module's session-flow blocks in order, with live slot coverage (both roles)",
+)
+async def list_module_screens(
+    module_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> list[ScreenOut]:
+    """The screen map: every block the tablet will show, in delivery
+    order, with the slots each block consumes and which uploads fill
+    them (per language, keyed by the canonical <field>_<block_id>).
+    Coverage is computed live against module_assets — never stored, so
+    an upload appears the moment it lands. game_ref slots point at deck
+    authoring (game authoring page), not uploads."""
+    module = await _get_module_or_404(session, module_code)
+    blocks = (
+        await session.scalars(
+            select(ModuleScreen)
+            .where(ModuleScreen.module_code == module.module_code)
+            .order_by(ModuleScreen.block_order)
+        )
+    ).all()
+    assets = (
+        await session.scalars(
+            select(ModuleAsset).where(ModuleAsset.module_code == module.module_code)
+        )
+    ).all()
+    by_key: dict[str, list[ModuleAsset]] = {}
+    for a in assets:
+        by_key.setdefault(a.asset_key, []).append(a)
+    def _slot_out(slot: dict) -> ScreenSlotOut:
+        key = slot.get("expected_key")
+        return ScreenSlotOut(
+            field=str(slot.get("field", "")),
+            order=int(slot.get("order", 0)),
+            type=str(slot.get("type", "")),
+            required=bool(slot.get("required", False)),
+            label=str(slot.get("label", str(slot.get("field", "")))),
+            expected_key=key,
+            coverage=[
+                SlotCoverage(
+                    language=a.language,
+                    asset_key=a.asset_key,
+                    file_uri=a.file_uri,
+                    updated_at_utc=a.updated_at_utc,
+                )
+                for a in sorted(
+                    by_key.get(str(key), []),
+                    key=lambda x: x.language,
+                )
+            ],
+            children=[_slot_out(child) for child in slot.get("children", [])],
+        )
+
+    return [
+        ScreenOut(
+            block_id=b.block_id,
+            block_order=b.block_order,
+            block_type=b.block_type,
+            label_en=b.label_en,
+            slots=[_slot_out(slot) for slot in b.slots],
+        )
+        for b in blocks
+    ]
 
 
 # ------------------------------------------------------------- languages ----
