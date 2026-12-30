@@ -301,6 +301,32 @@ class ModuleGame(Base):
     )
 
 
+class ModuleScreen(Base):
+    """One block of a module's session flow — the tablet's screen
+    sequence, admin-visible. Slots declare what each block consumes
+    (audio/video/game deck) with the canonical asset_key an upload
+    should carry; coverage is computed live against module_assets.
+    Seeded from the approved manifest structure (the mobile contract),
+    never hand-invented."""
+
+    __tablename__ = "module_screens"
+    __table_args__ = (UniqueConstraint("module_code", "block_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    module_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("modules.module_code")
+    )
+    block_id: Mapped[str] = mapped_column(String(16))
+    block_order: Mapped[int] = mapped_column(Integer)
+    block_type: Mapped[str] = mapped_column(String(32))
+    label_en: Mapped[str] = mapped_column(String(120))
+    slots: Mapped[list] = mapped_column(JSONVariant)  # [{field,type,required,label,expected_key}]
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class Language(Base):
     """Governed narration-language catalogue — admin-controlled, seeded with
     the programme's approved languages. Assets count against a language;

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 AudienceTrack = Literal["MIL", "HUSBAND", "PBW"]
 ModuleStatus = Literal["draft", "review", "published", "retired"]
-AssetType = Literal["audio", "video", "image"]
+AssetType = Literal["audio", "video", "image", "document"]
 AssetLanguage = Literal["samburu", "sw"]
 GameCode = Literal["G01", "G02", "G03", "G04", "G05"]
 
@@ -89,6 +89,41 @@ class PublishResult(BaseModel):
     manifest_sha256: str
     approval_status: str
     asset_count: int
+
+
+class SlotCoverage(BaseModel):
+    language: str
+    asset_key: str
+    file_uri: str
+    updated_at_utc: datetime
+
+
+class ScreenSlotOut(BaseModel):
+    """One slot a screen block consumes, in authoring order. game_ref
+    slots are filled by deck authoring (not uploads). Media slots
+    carry their LMS-style attachments as ordered children — a transcript
+    (and for video, WebVTT captions) bound to that exact media file,
+    not free-floating."""
+
+    field: str
+    order: int
+    type: str  # audio | video | image | document | game_ref
+    required: bool
+    label: str
+    expected_key: str | None
+    coverage: list[SlotCoverage]
+    children: list[ScreenSlotOut] = []
+
+
+class ScreenOut(BaseModel):
+    """One block of the module's session flow, in delivery order, with
+    each slot's live upload coverage (computed, never stored)."""
+
+    block_id: str
+    block_order: int
+    block_type: str
+    label_en: str
+    slots: list[ScreenSlotOut]
 
 
 class LanguageAssetCount(BaseModel):
