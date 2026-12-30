@@ -1016,3 +1016,39 @@ async def test_patch_facilitator_requires_admin(
         json={"display_name": "Nope"},
     )
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_deviceless_facilitator_visible_in_list_and_detail(
+    client, session_maker, seeded, admin_headers
+) -> None:
+    """A facilitator created without a tablet is legitimate (awaiting
+    device assignment) — the roster list and detail must both answer."""
+    created = await client.post(
+        "/api/v1/admin/facilitators",
+        headers=admin_headers,
+        json={
+            "facilitator_code": FAC_UNASSIGNED,
+            "display_name": "No Device Fac",
+        },
+    )
+    assert created.status_code == 201
+
+    listed = await client.get("/api/v1/admin/facilitators", headers=admin_headers)
+    assert listed.status_code == 200
+    rows = listed.json()
+    match = [r for r in rows if r["facilitator_code"] == FAC_UNASSIGNED]
+    assert match, "device-less facilitator missing from the roster list"
+    assert match[0]["device_id"] is None
+    assert match[0]["community_code"] is None
+
+    detail = await client.get(
+        f"/api/v1/admin/facilitators/{FAC_UNASSIGNED}", headers=admin_headers
+    )
+    assert detail.status_code == 200, (
+        "device-less facilitator detail must not 404"
+    )
+    assert detail.json()["facilitator"]["display_name"] == "No Device Fac"
+
+    row = await _get(session_maker, Facilitator, facilitator_code=FAC_UNASSIGNED)
+    assert row is not None
