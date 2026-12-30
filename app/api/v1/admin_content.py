@@ -537,13 +537,13 @@ async def upload_asset(
                 detail=(
                     f"cannot derive asset_type from content-type {file.content_type!r} "
                     "— upload an audio/*, video/* or image/* file, or supply "
-                    "asset_type (audio|video|image)"
+                    "asset_type (audio|video|image|document)"
                 ),
             )
     elif asset_type not in _ASSET_TYPES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"unsupported asset_type {asset_type!r} — must be audio, video or image",
+            detail=f"unsupported asset_type {asset_type!r} — must be audio, video, image or document",
         )
 
     module = await _get_module_or_404(session, module_code)
