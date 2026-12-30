@@ -11,6 +11,7 @@ from app.api.v1 import (
     admin_auth,
     admin_bulk,
     admin_content,
+    admin_exports,
     admin_programme,
     admin_roster,
     admin_staff,
@@ -25,12 +26,17 @@ from app.api.v1 import (
 
 router = APIRouter()
 
+# admin_exports precedes admin_programme on purpose: its literal
+# /admin/{entity}/export.xlsx paths must be matched before the
+# /admin/{entity}/{code} parameterised reads (FastAPI matches routes
+# in registration order, not by specificity).
 for _r in (
     health.router,
     device_auth.router,
     admin_auth.router,
     admin_staff.router,
     admin_audit.router,
+    admin_exports.router,
     admin_programme.router,
     admin_actions.router,
     admin_roster.router,
