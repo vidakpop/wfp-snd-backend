@@ -53,7 +53,7 @@ from app.core.security import (
     Principal,
     require_admin_role,
 )
-from app.models import ContentPackage, Module, ModuleAsset, ModuleGame
+from app.models import ContentPackage, Language, Module, ModuleAsset, ModuleGame
 from app.schemas.admin_content import (
     GAME_LABELS,
     AssetListItem,
@@ -63,7 +63,9 @@ from app.schemas.admin_content import (
     GameAddRequest,
     GameOut,
     GamePatchRequest,
+    LanguageAddRequest,
     LanguageAssetCount,
+    LanguagePatchRequest,
     ModuleCreateRequest,
     ModuleDetail,
     ModuleListItem,
@@ -77,6 +79,9 @@ from app.services.audit import (
     GAME_ADDED,
     GAME_REMOVED,
     GAME_UPDATED,
+    LANGUAGE_ADDED,
+    LANGUAGE_REMOVED,
+    LANGUAGE_UPDATED,
     MODULE_CREATED,
     MODULE_PUBLISHED,
     MODULE_UPDATED,
@@ -1049,20 +1054,189 @@ async def delete_module_game(
 @router.get(
     "/languages",
     response_model=list[LanguageAssetCount],
-    summary="Distinct asset languages + per-language asset counts (both roles)",
+    summary="Governed language catalogue + live asset coverage (both roles)",
 )
 async def list_languages(
     session: AsyncSession = Depends(get_session),
     principal: Principal = _admin_read,
 ) -> list[LanguageAssetCount]:
-    rows = (
-        await session.execute(
-            select(ModuleAsset.language, func.count())
-            .group_by(ModuleAsset.language)
-            .order_by(ModuleAsset.language)
-        )
+    """The catalogue table is the source of which languages exist; asset
+    counts join in so coverage is real, never assumed. Assets whose
+    language never entered the catalogue still surface — the union keeps
+    the old asset-derived honesty."""
+    counts: dict[str, int] = dict(
+        (
+            await session.execute(
+                select(ModuleAsset.language, func.count())
+                .group_by(ModuleAsset.language)
+            )
+        ).all()
+    )
+    catalogue = (
+        await session.scalars(select(Language).order_by(Language.code))
     ).all()
-    return [
-        LanguageAssetCount(language=language, asset_count=int(count))
-        for language, count in rows
+    rows: list[LanguageAssetCount] = [
+        LanguageAssetCount(
+            language=lang.code,
+            asset_count=counts.pop(lang.code, 0),
+            label=lang.label,
+            status=lang.status,
+            notes=lang.notes,
+            updated_at_utc=lang.updated_at_utc,
+        )
+        for lang in catalogue
     ]
+    rows.extend(
+        LanguageAssetCount(
+            language=code,
+            asset_count=count,
+            label=code,
+            status="active",
+            notes="Registered by assets only - not in the governed catalogue.",
+            updated_at_utc=None,  # type: ignore[arg-type]
+        )
+        for code, count in sorted(counts.items())
+    )
+    return rows
+
+
+@router.post(
+    "/languages",
+    response_model=LanguageAssetCount,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a language to the catalogue (ADMIN only)",
+)
+async def add_language(
+    body: LanguageAddRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> LanguageAssetCount:
+    existing = await session.get(Language, body.code)
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Language {body.code!r} already exists in the catalogue.",
+        )
+    lang = Language(
+        code=body.code, label=body.label, status="active", notes=body.notes
+    )
+    session.add(lang)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=LANGUAGE_ADDED,
+        target=body.code,
+        detail={"label": body.label},
+    )
+    await session.commit()
+    await session.refresh(lang)
+    return LanguageAssetCount(
+        language=lang.code,
+        asset_count=0,
+        label=lang.label,
+        status=lang.status,
+        notes=lang.notes,
+        updated_at_utc=lang.updated_at_utc,
+    )
+
+
+async def _get_language_or_404(session: AsyncSession, code: str) -> Language:
+    lang = await session.get(Language, code)
+    if lang is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Language {code!r} not found in the catalogue.",
+        )
+    return lang
+
+
+@router.patch(
+    "/languages/{code}",
+    response_model=LanguageAssetCount,
+    summary="Edit a language's label/status/notes (ADMIN only)",
+)
+async def patch_language(
+    code: str,
+    body: LanguagePatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> LanguageAssetCount:
+    lang = await _get_language_or_404(session, code)
+    if body.label is None and body.status is None and body.notes is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No editable fields supplied",
+        )
+    changed: list[str] = []
+    if body.label is not None:
+        lang.label = body.label
+        changed.append("label")
+    if body.status is not None:
+        lang.status = body.status
+        changed.append(f"status={body.status}")
+    if body.notes is not None:
+        lang.notes = body.notes
+        changed.append("notes")
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=LANGUAGE_UPDATED,
+        target=lang.code,
+        detail={"changed": changed},
+    )
+    await session.commit()
+    await session.refresh(lang)
+    count = int(
+        await session.scalar(
+            select(func.count()).where(ModuleAsset.language == lang.code)
+        )
+        or 0
+    )
+    return LanguageAssetCount(
+        language=lang.code,
+        asset_count=count,
+        label=lang.label,
+        status=lang.status,
+        notes=lang.notes,
+        updated_at_utc=lang.updated_at_utc,
+    )
+
+
+@router.delete(
+    "/languages/{code}",
+    response_model=DeleteResult,
+    summary="Remove a language from the catalogue (ADMIN only, guarded)",
+)
+async def delete_language(
+    code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    lang = await _get_language_or_404(session, code)
+    assets = int(
+        await session.scalar(
+            select(func.count()).where(ModuleAsset.language == lang.code)
+        )
+        or 0
+    )
+    if assets > 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{assets} registered asset(s) still reference"
+                f" {lang.code!r} - retire the language instead of deleting it."
+            ),
+        )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=LANGUAGE_REMOVED,
+        target=lang.code,
+        detail={"label": lang.label},
+    )
+    await session.delete(lang)
+    await session.commit()
+    return DeleteResult(entity="language", code=lang.code)

@@ -23,7 +23,11 @@ from app.core.security import (
     create_device_token,
 )
 from app.models import AuditLog, ContentPackage, Module
-from app.services.content_registry import MIL06_GATE_MESSAGE, seed_modules
+from app.services.content_registry import (
+    MIL06_GATE_MESSAGE,
+    seed_languages,
+    seed_modules,
+)
 from tests.conftest import TEST_DEVICE
 
 ADMIN_API = "/api/v1/admin"
@@ -87,6 +91,7 @@ def _me_headers() -> dict[str, str]:
 async def _seed(session_maker: async_sessionmaker[AsyncSession]) -> None:
     async with session_maker() as s:
         await seed_modules(s)
+        await seed_languages(s)
 
 
 async def _audit_rows(
@@ -717,10 +722,15 @@ async def test_languages_endpoint_counts(
 ) -> None:
     await _seed(session_maker)
 
-    # No assets yet → honest empty list, no fake numbers.
+    # No assets yet → the catalogue still lists the seeded languages,
+    # each with an honest zero count.
     r = await client.get(f"{ADMIN_API}/languages", headers=_admin_headers())
     assert r.status_code == 200
-    assert r.json() == []
+    by_code = {row["language"]: row for row in r.json()}
+    assert by_code["samburu"]["asset_count"] == 0
+    assert by_code["sw"]["asset_count"] == 0
+    assert by_code["samburu"]["label"] == "Samburu"
+    assert by_code["samburu"]["status"] == "active"
 
     # Two samburu assets + one sw asset across modules.
     assert (
@@ -747,15 +757,14 @@ async def test_languages_endpoint_counts(
 
     r = await client.get(f"{ADMIN_API}/languages", headers=_admin_headers())
     assert r.status_code == 200
-    assert r.json() == [
-        {"language": "samburu", "asset_count": 2},
-        {"language": "sw", "asset_count": 1},
-    ]
+    by_code = {row["language"]: row for row in r.json()}
+    assert by_code["samburu"]["asset_count"] == 2
+    assert by_code["sw"]["asset_count"] == 1
 
     # ME_READONLY reads the language inventory too.
     r = await client.get(f"{ADMIN_API}/languages", headers=_me_headers())
     assert r.status_code == 200
-    assert len(r.json()) == 2
+    assert {row["language"] for row in r.json()} >= {"samburu", "sw"}
 
 
 # ------------------------------------------------------------------ RBAC ----
