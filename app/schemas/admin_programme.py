@@ -325,6 +325,24 @@ class CohortPatchRequest(BaseModel):
     active: bool | None = None
 
 
+
+class FacilitatorPatchRequest(BaseModel):
+    """Partial facilitator metadata edit.
+
+    facilitator_code is the stable roster key and device_id is the device
+    interlink (device custody moves through assignments) — neither is
+    editable here. As with the cohort patch, a field set to null means
+    "not supplied", so nullable columns are not cleared through this
+    endpoint.
+    """
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    languages: str | None = Field(default=None, max_length=120)
+    status: Literal["active", "on_leave"] | None = None
+    staff_reference: str | None = Field(default=None, max_length=64)
+
+
 class DeleteResult(BaseModel):
     """Confirmation for a guarded hard delete (the audit row is the ledger)."""
 
