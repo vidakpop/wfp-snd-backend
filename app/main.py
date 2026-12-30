@@ -67,6 +67,39 @@ class GzipRequestBodyMiddleware:
         await self.app(scope, receive_once, send)
 
 
+class SecurityHeadersMiddleware:
+    """Hardening headers on every response (OWASP secure headers baseline).
+
+    The API serves JSON only — CSP is not applicable — but HSTS,
+    nosniff and frame denial apply to any HTTPS endpoint. Referrer
+    policy + permissions policy close the remaining basics.
+    """
+
+    def __init__(self, app: object) -> None:
+        self.app = app  # type: ignore[assignment]
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        if not isinstance(scope, dict) or scope.get("type") != "http":
+            await self.app(scope, receive, send)  # type: ignore[arg-type]
+            return
+
+        async def send_with_headers(message: object) -> None:
+            if isinstance(message, dict) and message.get("type") == "http.response.start":
+                headers = message.setdefault("headers", [])
+                headers.append(
+                    (b"strict-transport-security", b"max-age=63072000; includeSubDomains")
+                )
+                headers.append((b"x-content-type-options", b"nosniff"))
+                headers.append((b"x-frame-options", b"DENY"))
+                headers.append((b"referrer-policy", b"strict-origin-when-cross-origin"))
+                headers.append((b"permissions-policy", b"camera=(), geolocation=(), microphone=()"))
+                # Hide the framework's identity banner.
+                headers.append((b"x-permitted-cross-domain-policies", b"none"))
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)  # type: ignore[arg-type]
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -79,6 +112,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
             )
     app.add_middleware(GzipRequestBodyMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
