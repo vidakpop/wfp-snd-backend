@@ -165,3 +165,49 @@ async def seed_module_games(session: AsyncSession) -> None:
     )
     await session.commit()
 
+
+# -------------------------------------------------------------- languages ----
+
+# Test/dev twin of migration 0009's seed — production seeds via Alembic.
+LANGUAGE_SEED_ROWS: list[dict[str, str]] = [
+    {
+        "code": "samburu",
+        "label": "Samburu",
+        "status": "active",
+        "notes": "Primary field narration language for all three audiences.",
+    },
+    {
+        "code": "sw",
+        "label": "Swahili",
+        "status": "active",
+        "notes": "Approved secondary language for facilitator reference.",
+    },
+]
+
+
+async def seed_languages(session: AsyncSession) -> None:
+    """Insert the approved language rows missing by code (idempotent).
+
+    Mirrors migration 0009 for environments whose schema is created
+    straight from ORM metadata (tests, local dev create_all).
+    """
+    from app.models import Language
+
+    existing = set(
+        await session.scalars(
+            select(Language.code).where(
+                Language.code.in_(row["code"] for row in LANGUAGE_SEED_ROWS)
+            )
+        )
+    )
+    session.add_all(
+        Language(
+            code=row["code"],
+            label=row["label"],
+            status=row["status"],
+            notes=row["notes"],
+        )
+        for row in LANGUAGE_SEED_ROWS
+        if row["code"] not in existing
+    )
+    await session.commit()
