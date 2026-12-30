@@ -170,6 +170,15 @@ class ParticipantOut(BaseModel):
     ivr_consent_at_utc: datetime | None
 
 
+class ParticipantConsentPatchRequest(BaseModel):
+    """Record or withdraw IVR consent (audited, ADMIN only). Consent is
+    voluntary and separate from registration; recording it stamps the
+    time, withdrawing clears the stamp — the audit row is the ledger."""
+
+    ivr_opt_in: bool
+    consent_note: str = Field(default="", max_length=200)
+
+
 class CohortRef(BaseModel):
     group_code: str
     cohort_name: str

@@ -28,6 +28,8 @@ Deletes — interlink integrity is the hard rule:
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
@@ -59,6 +61,7 @@ from app.schemas.admin_programme import (
     DeviceOut,
     FacilitatorListItem,
     FacilitatorPatchRequest,
+    ParticipantConsentPatchRequest,
     ParticipantOut,
 )
 from app.services.audit import (
@@ -72,6 +75,7 @@ from app.services.audit import (
     FACILITATOR_UPDATED,
     PARTICIPANT_CREATED,
     PARTICIPANT_DELETED,
+    PARTICIPANT_IVR_CONSENT,
     record,
 )
 
@@ -591,6 +595,60 @@ async def create_participant(
     return ParticipantOut(
         participant_code=participant.participant_code,
         cohort_code=cohort.group_code,
+        preferred_language=participant.preferred_language,
+        active=participant.active,
+        ivr_opt_in=participant.ivr_opt_in,
+        ivr_consent_at_utc=participant.ivr_consent_at_utc,
+    )
+
+
+@router.patch(
+    "/participants/{participant_code}/ivr-consent",
+    response_model=ParticipantOut,
+    summary="Record or withdraw IVR consent (ADMIN only, audited)",
+)
+async def patch_participant_ivr_consent(
+    participant_code: str,
+    body: ParticipantConsentPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ParticipantOut:
+    """Consent is voluntary and recorded separately from registration
+    (§04). Recording stamps ivr_consent_at_utc; withdrawing clears the
+    stamp — the audit row is the ledger and keeps the note."""
+    participant = await session.scalar(
+        select(Participant).where(
+            Participant.participant_code == participant_code
+        )
+    )
+    if participant is None:
+        raise _missing("participant", participant_code)
+
+    if body.ivr_opt_in:
+        participant.ivr_opt_in = True
+        participant.ivr_consent_at_utc = datetime.now(UTC)
+    else:
+        participant.ivr_opt_in = False
+        participant.ivr_consent_at_utc = None
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=PARTICIPANT_IVR_CONSENT,
+        target=participant.participant_code,
+        detail={
+            "ivr_opt_in": participant.ivr_opt_in,
+            "note": body.consent_note,
+        },
+    )
+    await session.commit()
+    await session.refresh(participant)
+    cohort_code = await session.scalar(
+        select(Cohort.group_code).where(Cohort.id == participant.cohort_id)
+    )
+    return ParticipantOut(
+        participant_code=participant.participant_code,
+        cohort_code=cohort_code or "",
         preferred_language=participant.preferred_language,
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
