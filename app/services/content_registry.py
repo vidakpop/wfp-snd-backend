@@ -81,6 +81,33 @@ MODULE_SEED_ROWS: list[dict[str, object]] = [
 ]
 
 
+# Approved game mapping (developer brief v1.2): module → (game, order).
+# Same rows as migration 0008 — the admin authors decks on top of this
+# structure; PBW household modules author their own activities later.
+GAME_SEED_ROWS: list[dict[str, object]] = [
+    {"module_code": "MIL01", "game_code": "G01", "order_in_module": 1},
+    {"module_code": "MIL01", "game_code": "G05", "order_in_module": 2},
+    {"module_code": "MIL02", "game_code": "G03", "order_in_module": 1},
+    {"module_code": "MIL02", "game_code": "G05", "order_in_module": 2},
+    {"module_code": "MIL03", "game_code": "G04", "order_in_module": 1},
+    {"module_code": "MIL03", "game_code": "G05", "order_in_module": 2},
+    {"module_code": "MIL04", "game_code": "G02", "order_in_module": 1},
+    {"module_code": "MIL04", "game_code": "G04", "order_in_module": 2},
+    {"module_code": "MIL05", "game_code": "G04", "order_in_module": 1},
+    {"module_code": "MIL05", "game_code": "G05", "order_in_module": 2},
+    {"module_code": "MIL06", "game_code": "G02", "order_in_module": 1},
+    {"module_code": "HUSB01", "game_code": "G01", "order_in_module": 1},
+    {"module_code": "HUSB01", "game_code": "G05", "order_in_module": 2},
+    {"module_code": "HUSB02", "game_code": "G03", "order_in_module": 1},
+    {"module_code": "HUSB03", "game_code": "G04", "order_in_module": 1},
+    {"module_code": "HUSB04", "game_code": "G02", "order_in_module": 1},
+    {"module_code": "HUSB05", "game_code": "G04", "order_in_module": 1},
+    {"module_code": "HUSB06", "game_code": "G02", "order_in_module": 1},
+]
+
+EMPTY_DECK = {"instruction_audio_asset_key": None, "categories": [], "cards": []}
+
+
 async def seed_modules(session: AsyncSession) -> None:
     """Insert any seed rows missing by module_code (idempotent).
 
@@ -107,6 +134,34 @@ async def seed_modules(session: AsyncSession) -> None:
         )
         for row in MODULE_SEED_ROWS
         if str(row["module_code"]) not in existing
+    )
+    await session.commit()
+
+
+async def seed_module_games(session: AsyncSession) -> None:
+    """Insert the approved game-mapping rows missing by (module, game)
+    (idempotent). Test/dev twin of migration 0008's seed — decks start
+    EMPTY; the admin authors cards per module."""
+    from app.models import ModuleGame
+
+    existing = {
+        (module_code, game_code)
+        for module_code, game_code in (
+            await session.execute(
+                select(ModuleGame.module_code, ModuleGame.game_code)
+            )
+        ).all()
+    }
+    session.add_all(
+        ModuleGame(
+            module_code=str(row["module_code"]),
+            game_code=str(row["game_code"]),
+            deck=dict(EMPTY_DECK),
+            order_in_module=int(row["order_in_module"]),  # type: ignore[arg-type]
+            active=True,
+        )
+        for row in GAME_SEED_ROWS
+        if (str(row["module_code"]), str(row["game_code"])) not in existing
     )
     await session.commit()
 
