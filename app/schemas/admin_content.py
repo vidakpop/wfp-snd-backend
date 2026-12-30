@@ -92,9 +92,28 @@ class PublishResult(BaseModel):
 
 
 class LanguageAssetCount(BaseModel):
-    # Distinct language across module_assets + how many assets use it.
+    """Catalogue row: the governed language plus its live asset coverage.
+    The first two fields kept their names from the asset-derived version —
+    the portal reads them; the rest is the governance the catalogue adds."""
     language: str
     asset_count: int
+    label: str
+    status: str  # active | retired
+    notes: str
+    # None only for asset-only rows that predate the catalogue.
+    updated_at_utc: datetime | None
+
+
+class LanguageAddRequest(BaseModel):
+    code: str = Field(min_length=2, max_length=16, pattern=r"^[a-z0-9_-]+$")
+    label: str = Field(min_length=2, max_length=64)
+    notes: str = Field(default="", max_length=500)
+
+
+class LanguagePatchRequest(BaseModel):
+    label: str | None = Field(default=None, min_length=2, max_length=64)
+    status: Literal["active", "retired"] | None = None
+    notes: str | None = Field(default=None, max_length=500)
 
 
 # -------------------------------------------------------------- requests ----

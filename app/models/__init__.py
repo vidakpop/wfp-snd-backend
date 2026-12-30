@@ -301,6 +301,25 @@ class ModuleGame(Base):
     )
 
 
+class Language(Base):
+    """Governed narration-language catalogue — admin-controlled, seeded with
+    the programme's approved languages. Assets count against a language;
+    the catalogue is the single source of which languages exist, not the
+    asset table. A language is retired, not deleted, once assets reference
+    it (the API refuses the delete and names the blocker)."""
+
+    __tablename__ = "languages"
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)  # samburu | sw | ...
+    label: Mapped[str] = mapped_column(String(64))  # "Samburu", "Swahili"
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | retired
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class SyncedEntity(Base):
     """Idempotent landing table: INSERT ... ON CONFLICT (entity_uuid) DO NOTHING."""
 
