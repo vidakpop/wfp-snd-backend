@@ -1,4 +1,4 @@
-"""Admin roster writes — facilitator, community, cohort, assignment.
+"""Admin roster writes — facilitator, community, cohort, participant.
 
 Contract (mirrors admin_actions.py):
 - Writes require ROLE_ADMIN; ME_READONLY keeps read-only access.
@@ -9,11 +9,28 @@ Contract (mirrors admin_actions.py):
   valid_from) instead of overwriting it (§03 replacement/transfer).
 - Creation endpoints return the full record (201), so the portal can
   refresh without a second fetch.
+
+Deletes — interlink integrity is the hard rule:
+- NEVER a silent cascade. Every delete runs real count/link queries
+  first; anything still referencing the row blocks the delete with an
+  honest 422 naming the blockers (entity + count + codes). The client
+  is told exactly what to resolve, never left with a mystery 500.
+- Guards are queries, not trust: counts come from the database in the
+  same transaction as the delete, so a blocked row cannot disappear.
+  A defensive IntegrityError catch (race on Postgres) answers 422 too.
+- Hard deletes, no soft-delete columns exist; the append-only audit log
+  (COMMUNITY_DELETED / COHORT_DELETED / FACILITATOR_DELETED /
+  PARTICIPANT_DELETED with the code in target and counts in detail) is
+  the permanent ledger of what was removed.
+- Participants are pseudonymous roster rows: no FK points at them
+  (verified in the models — synced_entities references are payload JSON
+  only), so a participant delete removes just that row.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
@@ -23,22 +40,38 @@ from app.models import (
     Community,
     Facilitator,
     FacilitatorAssignment,
+    Participant,
     TabletDevice,
 )
 from app.schemas.admin_programme import (
     AssignFacilitatorRequest,
     AssignmentOut,
     CohortOut,
+    CohortPatchRequest,
     CommunityOut,
     CommunityPatchRequest,
     CreateCohortRequest,
     CreateCommunityRequest,
     CreateFacilitatorRequest,
+    CreateParticipantRequest,
+    DeleteResult,
     DeviceAssignmentRequest,
     DeviceOut,
     FacilitatorListItem,
+    ParticipantOut,
 )
-from app.services.audit import COMMUNITY_CREATED, COMMUNITY_PATCHED, DEVICE_ASSIGNED, record
+from app.services.audit import (
+    COHORT_DELETED,
+    COHORT_UPDATED,
+    COMMUNITY_CREATED,
+    COMMUNITY_DELETED,
+    COMMUNITY_PATCHED,
+    DEVICE_ASSIGNED,
+    FACILITATOR_DELETED,
+    PARTICIPANT_CREATED,
+    PARTICIPANT_DELETED,
+    record,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin-roster"])
 
@@ -57,6 +90,40 @@ def _missing(entity: str, code: str) -> HTTPException:
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"{entity} {code!r} not found",
     )
+
+
+def _blocked(kind: str, code: str, blockers: list[str]) -> HTTPException:
+    """422 naming what stops the delete — never a silent cascade."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=(
+            f"{kind} {code!r} cannot be deleted while "
+            f"{' and '.join(blockers)} still reference it — "
+            "delete or reassign those first (nothing was cascaded)"
+        ),
+    )
+
+
+async def _guarded_delete(
+    session: AsyncSession, obj: object, kind: str, code: str
+) -> None:
+    """Hard delete + commit; a reference that appears between the guard
+    queries and the commit (Postgres race) surfaces as an honest 422,
+    never a raw 500. The audit row queued on the same session rolls back
+    with the failed delete — it never describes a change that did not
+    happen."""
+    await session.delete(obj)
+    try:
+        await session.commit()
+    except IntegrityError as exc:  # pragma: no cover — defensive
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{kind} {code!r} is still referenced by a row that appeared "
+                "during this request — refresh and retry"
+            ),
+        ) from exc
 
 
 async def _community_out(session: AsyncSession, c: Community) -> CommunityOut:
@@ -282,6 +349,53 @@ async def create_cohort(
     return await _cohort_out(session, cohort)
 
 
+@router.patch(
+    "/cohorts/{group_code}",
+    response_model=CohortOut,
+    summary="Edit cohort metadata (partial; group_code/audience/community are fixed)",
+)
+async def patch_cohort(
+    group_code: str,
+    body: CohortPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> CohortOut:
+    cohort = await session.scalar(
+        select(Cohort).where(Cohort.group_code == group_code)
+    )
+    if cohort is None:
+        raise _missing("cohort", group_code)
+    changed_fields: list[str] = []
+    for field in (
+        "cohort_name",
+        "start_date",
+        "target_module",
+        "meeting_schedule",
+        "roster_size",
+        "active",
+    ):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(cohort, field, value)
+            changed_fields.append(field)
+    if not changed_fields:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No editable fields supplied",
+        )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=COHORT_UPDATED,
+        target=cohort.group_code,
+        detail={"fields": changed_fields},
+    )
+    await session.commit()
+    await session.refresh(cohort)
+    return await _cohort_out(session, cohort)
+
+
 @router.post(
     "/cohorts/{group_code}/facilitators",
     response_model=AssignmentOut,
@@ -339,6 +453,67 @@ async def assign_facilitator(
         valid_to=assignment.valid_to,
         is_current=assignment.is_current,
         note=assignment.note,
+    )
+
+
+# -------------------------------------------------------------- participants --
+
+
+@router.post(
+    "/participants",
+    response_model=ParticipantOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create one coded participant (the bulk import's row logic, single row)",
+)
+async def create_participant(
+    body: CreateParticipantRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ParticipantOut:
+    existing = await session.scalar(
+        select(Participant).where(
+            Participant.participant_code == body.participant_code
+        )
+    )
+    if existing is not None:
+        raise _conflict("participant", body.participant_code)
+
+    # The cohort determines the audience — no audience field to contradict.
+    cohort = await session.scalar(
+        select(Cohort).where(Cohort.group_code == body.group_code)
+    )
+    if cohort is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"group {body.group_code!r} not found",
+        )
+
+    participant = Participant(
+        participant_code=body.participant_code,
+        cohort_id=cohort.id,
+        preferred_language=body.preferred_language,
+        active=body.status == "active",
+        # Consent is recorded separately, never assumed on create (§04).
+        ivr_opt_in=False,
+    )
+    session.add(participant)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=PARTICIPANT_CREATED,
+        target=participant.participant_code,
+        detail={"group_code": cohort.group_code, "active": participant.active},
+    )
+    await session.commit()
+    await session.refresh(participant)
+    return ParticipantOut(
+        participant_code=participant.participant_code,
+        cohort_code=cohort.group_code,
+        preferred_language=participant.preferred_language,
+        active=participant.active,
+        ivr_opt_in=participant.ivr_opt_in,
+        ivr_consent_at_utc=participant.ivr_consent_at_utc,
     )
 
 
@@ -468,3 +643,250 @@ async def assign_device(
         provisioned_at_utc=device.provisioned_at_utc,
         revoked=device.revoked,
     )
+
+
+# ----------------------------------------------------------------- deletes --
+# Interlink integrity: real count/link queries in the same transaction as
+# the delete; a blocked row answers 422 naming the blockers, and NOTHING
+# cascades. The audit row written with each delete is the permanent ledger
+# (there are no soft-delete columns).
+
+
+@router.delete(
+    "/communities/{community_code}",
+    response_model=DeleteResult,
+    summary="Delete a community (422 while cohorts or tablet devices reference it)",
+)
+async def delete_community(
+    community_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    community = await session.scalar(
+        select(Community).where(Community.community_code == community_code)
+    )
+    if community is None:
+        raise _missing("community", community_code)
+
+    # Real queries, never client assertions (§ interlink guards).
+    cohort_codes = sorted(
+        (
+            await session.scalars(
+                select(Cohort.group_code).where(Cohort.community_id == community.id)
+            )
+        ).all()
+    )
+    device_ids = sorted(
+        (
+            await session.scalars(
+                select(TabletDevice.tablet_device_id).where(
+                    TabletDevice.community_id == community.id
+                )
+            )
+        ).all()
+    )
+    blockers: list[str] = []
+    if cohort_codes:
+        blockers.append(f"{len(cohort_codes)} cohort(s) [{', '.join(cohort_codes)}]")
+    if device_ids:
+        blockers.append(
+            f"{len(device_ids)} assigned tablet device(s) [{', '.join(device_ids)}]"
+        )
+    if blockers:
+        raise _blocked("community", community_code, blockers)
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=COMMUNITY_DELETED,
+        target=community.community_code,
+        detail={
+            "display_name": community.display_name,
+            "cohorts": len(cohort_codes),
+            "devices": len(device_ids),
+        },
+    )
+    await _guarded_delete(session, community, "community", community_code)
+    return DeleteResult(entity="community", code=community_code)
+
+
+@router.delete(
+    "/cohorts/{group_code}",
+    response_model=DeleteResult,
+    summary="Delete an empty cohort (422 while participants, facilitator "
+    "assignments or tablets reference it)",
+)
+async def delete_cohort(
+    group_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    cohort = await session.scalar(
+        select(Cohort).where(Cohort.group_code == group_code)
+    )
+    if cohort is None:
+        raise _missing("cohort", group_code)
+
+    # Participants and facilitator assignments are real FK links.
+    participant_codes = sorted(
+        (
+            await session.scalars(
+                select(Participant.participant_code).where(
+                    Participant.cohort_id == cohort.id
+                )
+            )
+        ).all()
+    )
+    assignment_facilitators = sorted(
+        (
+            await session.scalars(
+                select(Facilitator.facilitator_code)
+                .join(
+                    FacilitatorAssignment,
+                    FacilitatorAssignment.facilitator_id == Facilitator.id,
+                )
+                .where(FacilitatorAssignment.cohort_id == cohort.id)
+            )
+        ).all()
+    )
+    # TabletDevice.group_cohort_id stores the group_code as a plain string
+    # (not an FK), so the database alone will NOT stop this dangling link —
+    # the guard has to.
+    device_ids = sorted(
+        (
+            await session.scalars(
+                select(TabletDevice.tablet_device_id).where(
+                    TabletDevice.group_cohort_id == group_code
+                )
+            )
+        ).all()
+    )
+    blockers: list[str] = []
+    if participant_codes:
+        blockers.append(
+            f"{len(participant_codes)} participant(s) "
+            f"[{', '.join(participant_codes)}]"
+        )
+    if assignment_facilitators:
+        blockers.append(
+            f"{len(assignment_facilitators)} facilitator assignment(s) "
+            f"by [{', '.join(assignment_facilitators)}]"
+        )
+    if device_ids:
+        blockers.append(
+            f"{len(device_ids)} assigned tablet device(s) [{', '.join(device_ids)}]"
+        )
+    if blockers:
+        raise _blocked("cohort", group_code, blockers)
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=COHORT_DELETED,
+        target=cohort.group_code,
+        detail={
+            "cohort_name": cohort.cohort_name,
+            "participants": len(participant_codes),
+            "assignments": len(assignment_facilitators),
+            "devices": len(device_ids),
+        },
+    )
+    await _guarded_delete(session, cohort, "cohort", group_code)
+    return DeleteResult(entity="cohort", code=group_code)
+
+
+@router.delete(
+    "/facilitators/{facilitator_code}",
+    response_model=DeleteResult,
+    summary="Delete an unassigned facilitator (422 while any assignment "
+    "row — current or historical — references it)",
+)
+async def delete_facilitator(
+    facilitator_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    facilitator = await session.scalar(
+        select(Facilitator).where(Facilitator.facilitator_code == facilitator_code)
+    )
+    if facilitator is None:
+        raise _missing("facilitator", facilitator_code)
+
+    # ANY assignment row blocks the delete: dropping the facilitator would
+    # either destroy the preserved §03 replacement/transfer history or hit
+    # the facilitator_assignments.facilitator_id FK.
+    assigned_group_codes = sorted(
+        (
+            await session.scalars(
+                select(Cohort.group_code)
+                .join(
+                    FacilitatorAssignment,
+                    FacilitatorAssignment.cohort_id == Cohort.id,
+                )
+                .where(FacilitatorAssignment.facilitator_id == facilitator.id)
+            )
+        ).all()
+    )
+    if assigned_group_codes:
+        raise _blocked(
+            "facilitator",
+            facilitator_code,
+            [
+                f"{len(assigned_group_codes)} assignment(s) in cohort(s) "
+                f"[{', '.join(assigned_group_codes)}]"
+            ],
+        )
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=FACILITATOR_DELETED,
+        target=facilitator.facilitator_code,
+        detail={
+            "display_name": facilitator.display_name,
+            "assignments": len(assigned_group_codes),
+        },
+    )
+    await _guarded_delete(session, facilitator, "facilitator", facilitator_code)
+    return DeleteResult(entity="facilitator", code=facilitator_code)
+
+
+@router.delete(
+    "/participants/{participant_code}",
+    response_model=DeleteResult,
+    summary="Delete one coded participant (no other table references it)",
+)
+async def delete_participant(
+    participant_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    participant = await session.scalar(
+        select(Participant).where(
+            Participant.participant_code == participant_code
+        )
+    )
+    if participant is None:
+        raise _missing("participant", participant_code)
+
+    # Verified in the models: no FK points at participants, and
+    # synced_entities references are payload JSON only — a hard delete
+    # removes exactly this row. The audit row preserves the code.
+    cohort_code = await session.scalar(
+        select(Cohort.group_code).where(Cohort.id == participant.cohort_id)
+    )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=PARTICIPANT_DELETED,
+        target=participant.participant_code,
+        detail={"cohort_code": cohort_code, "active": participant.active},
+    )
+    await _guarded_delete(
+        session, participant, "participant", participant_code
+    )
+    return DeleteResult(entity="participant", code=participant_code)
