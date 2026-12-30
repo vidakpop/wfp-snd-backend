@@ -53,12 +53,16 @@ from app.core.security import (
     Principal,
     require_admin_role,
 )
-from app.models import ContentPackage, Module, ModuleAsset
+from app.models import ContentPackage, Module, ModuleAsset, ModuleGame
 from app.schemas.admin_content import (
+    GAME_LABELS,
     AssetListItem,
     AssetOut,
     AssetUpsertRequest,
     AudienceTrack,
+    GameAddRequest,
+    GameOut,
+    GamePatchRequest,
     LanguageAssetCount,
     ModuleCreateRequest,
     ModuleDetail,
@@ -66,9 +70,13 @@ from app.schemas.admin_content import (
     ModulePatchRequest,
     PublishResult,
 )
+from app.schemas.admin_programme import DeleteResult
 from app.services.audit import (
     ASSET_DELETED,
     ASSET_UPSERTED,
+    GAME_ADDED,
+    GAME_REMOVED,
+    GAME_UPDATED,
     MODULE_CREATED,
     MODULE_PUBLISHED,
     MODULE_UPDATED,
@@ -862,6 +870,177 @@ async def publish_module(
         approval_status="published",
         asset_count=len(assets),
     )
+
+
+# ----------------------------------------------------------------- games ----
+
+
+def _game_out(game: ModuleGame) -> GameOut:
+    return GameOut(
+        id=game.id,
+        module_code=game.module_code,
+        game_code=game.game_code,
+        game_label=GAME_LABELS.get(game.game_code, game.game_code),
+        deck=game.deck,
+        order_in_module=game.order_in_module,
+        active=game.active,
+        updated_at_utc=game.updated_at_utc,
+    )
+
+
+async def _get_game_or_404(session: AsyncSession, module: Module, game_id: str) -> ModuleGame:
+    game = await session.scalar(
+        select(ModuleGame).where(
+            ModuleGame.id == game_id, ModuleGame.module_code == module.module_code
+        )
+    )
+    if game is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"game {game_id!r} not found on module {module.module_code!r}",
+        )
+    return game
+
+
+@router.get(
+    "/modules/{module_code}/games",
+    response_model=list[GameOut],
+    summary="Games mapped to a module, ordered by order_in_module (both roles)",
+)
+async def list_module_games(
+    module_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> list[GameOut]:
+    module = await _get_module_or_404(session, module_code)
+    rows = (
+        await session.scalars(
+            select(ModuleGame)
+            .where(ModuleGame.module_code == module.module_code)
+            .order_by(ModuleGame.order_in_module, ModuleGame.game_code)
+        )
+    ).all()
+    return [_game_out(g) for g in rows]
+
+
+@router.post(
+    "/modules/{module_code}/games",
+    response_model=GameOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Map a game template to a module with its deck (ADMIN only)",
+)
+async def add_module_game(
+    module_code: str,
+    body: GameAddRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> GameOut:
+    module = await _get_module_or_404(session, module_code)
+    clash = await session.scalar(
+        select(ModuleGame).where(
+            ModuleGame.module_code == module.module_code,
+            ModuleGame.game_code == body.game_code,
+        )
+    )
+    if clash is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{module.module_code} already maps {body.game_code}"
+                f" ({GAME_LABELS[body.game_code]})"
+            ),
+        )
+    game = ModuleGame(
+        module_code=module.module_code,
+        game_code=body.game_code,
+        deck=body.deck.model_dump(),
+        order_in_module=body.order_in_module,
+        active=body.active,
+    )
+    session.add(game)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=GAME_ADDED,
+        target=f"{module.module_code}/{body.game_code}",
+        detail={
+            "cards": len(body.deck.cards),
+            "order_in_module": body.order_in_module,
+            "active": body.active,
+        },
+    )
+    await session.commit()
+    await session.refresh(game)
+    return _game_out(game)
+
+
+@router.patch(
+    "/modules/{module_code}/games/{game_id}",
+    response_model=GameOut,
+    summary="Edit a mapped game's deck/order/active (ADMIN only)",
+)
+async def patch_module_game(
+    module_code: str,
+    game_id: str,
+    body: GamePatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> GameOut:
+    module = await _get_module_or_404(session, module_code)
+    game = await _get_game_or_404(session, module, game_id)
+    if body.deck is None and body.order_in_module is None and body.active is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No editable fields supplied",
+        )
+    changed: list[str] = []
+    if body.deck is not None:
+        game.deck = body.deck.model_dump()
+        changed.append(f"deck({len(body.deck.cards)} cards)")
+    if body.order_in_module is not None and body.order_in_module != game.order_in_module:
+        game.order_in_module = body.order_in_module
+        changed.append("order_in_module")
+    if body.active is not None and body.active != game.active:
+        game.active = body.active
+        changed.append("active")
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=GAME_UPDATED,
+        target=f"{module.module_code}/{game.game_code}",
+        detail={"fields": changed},
+    )
+    await session.commit()
+    await session.refresh(game)
+    return _game_out(game)
+
+
+@router.delete(
+    "/modules/{module_code}/games/{game_id}",
+    response_model=DeleteResult,
+    summary="Unmap a game from a module (ADMIN only; assets stay)",
+)
+async def delete_module_game(
+    module_code: str,
+    game_id: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> DeleteResult:
+    module = await _get_module_or_404(session, module_code)
+    game = await _get_game_or_404(session, module, game_id)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=GAME_REMOVED,
+        target=f"{module.module_code}/{game.game_code}",
+        detail={"cards": len(game.deck.get("cards", []))},
+    )
+    await session.delete(game)
+    await session.commit()
+    return DeleteResult(entity="game", code=f"{module.module_code}/{game.game_code}")
 
 
 # ------------------------------------------------------------- languages ----

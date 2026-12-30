@@ -275,6 +275,32 @@ class ModuleAsset(Base):
     )
 
 
+class ModuleGame(Base):
+    """Game activity mapped to a curriculum module — the admin-controlled
+    one-to-one link between the session flow and the reusable game
+    templates G01–G05. The deck is authored here (cards with per-language
+    asset references); the tablet packager turns these rows into engine
+    manifests. One game template per module slot (UNIQUE module+game)."""
+
+    __tablename__ = "module_games"
+    __table_args__ = (UniqueConstraint("module_code", "game_code"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    module_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("modules.module_code")
+    )
+    game_code: Mapped[str] = mapped_column(String(4))  # G01..G05
+    deck: Mapped[dict] = mapped_column(JSONVariant)  # cards + categories + refs
+    order_in_module: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class SyncedEntity(Base):
     """Idempotent landing table: INSERT ... ON CONFLICT (entity_uuid) DO NOTHING."""
 

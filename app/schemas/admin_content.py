@@ -20,6 +20,16 @@ AudienceTrack = Literal["MIL", "HUSBAND", "PBW"]
 ModuleStatus = Literal["draft", "review", "published", "retired"]
 AssetType = Literal["audio", "video", "image"]
 AssetLanguage = Literal["samburu", "sw"]
+GameCode = Literal["G01", "G02", "G03", "G04", "G05"]
+
+# Human labels for the five reusable game templates (developer brief v1.2).
+GAME_LABELS: dict[str, str] = {
+    "G01": "Flip & Discover",
+    "G02": "What Happens Next?",
+    "G03": "Food Classification / Healthy Plate",
+    "G04": "Who Can Help?",
+    "G05": "Family Promise",
+}
 
 
 # ------------------------------------------------------------- responses ----
@@ -121,3 +131,73 @@ class AssetUpsertRequest(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     duration_sec: int | None = Field(default=None, ge=0)
     size_bytes: int = Field(ge=0)
+
+
+# ------------------------------------------------------------ game decks ----
+
+class DeckCard(BaseModel):
+    """One card in a game deck. The five templates share this shape:
+
+    G01 Flip & Discover   image front, reveal audio/text on the back
+    G02 What Happens Next scenario audio + option cards (category = answer)
+    G03 Classification   item cards; category = Go/Grow/Glow bucket
+    G04 Who Can Help?     helper cards; multi-select, no single "correct"
+    G05 Family Promise    commitment cards the household chooses from
+
+    Keys reference module_assets (uploaded media, per language); text
+    fields are authoring metadata, never participant-facing copy that
+    programme approval hasn't cleared.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Stable card key within the deck (g01_card_01, food_ugali…).
+    key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    # Short authoring label shown in the admin table (not tablet copy).
+    label: str | None = Field(default=None, max_length=120)
+    image_asset_key: str | None = Field(default=None, max_length=64)
+    audio_asset_key: str | None = Field(default=None, max_length=64)
+    # Classification bucket / answer group (G02 options, G03 buckets).
+    category: str | None = Field(default=None, max_length=64)
+    # Free-form authoring note (facilitation tip, media status…).
+    note: str | None = Field(default=None, max_length=240)
+
+
+class GameDeck(BaseModel):
+    """Deck manifest for one game activity. instruction_audio_asset_key
+    plays the spoken prompt before the first card; categories list the
+    buckets a classification game sorts into (empty for free-form games)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instruction_audio_asset_key: str | None = Field(default=None, max_length=64)
+    categories: list[str] = Field(default_factory=list, max_length=12)
+    cards: list[DeckCard] = Field(min_length=0, max_length=60)
+
+
+class GameOut(BaseModel):
+    id: str
+    module_code: str
+    game_code: GameCode
+    game_label: str
+    deck: GameDeck
+    order_in_module: int
+    active: bool
+    updated_at_utc: datetime
+
+
+class GameAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    game_code: GameCode
+    deck: GameDeck
+    order_in_module: int = Field(default=1, ge=1)
+    active: bool = True
+
+
+class GamePatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deck: GameDeck | None = None
+    order_in_module: int | None = Field(default=None, ge=1)
+    active: bool | None = None
