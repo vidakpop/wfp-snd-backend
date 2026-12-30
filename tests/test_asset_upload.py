@@ -380,7 +380,7 @@ async def test_upload_rejections(
     assert "asset_type" in r.json()["detail"]
 
     # Explicit asset_type must still be a member of the closed set.
-    r = await _upload(client, asset_type="document")
+    r = await _upload(client, asset_type="spreadsheet")
     assert r.status_code == 422
     assert "asset_type" in r.json()["detail"]
 
