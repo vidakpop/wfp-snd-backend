@@ -389,3 +389,51 @@ class BulkImportResult(BaseModel):
     created_count: int
     error_count: int
     rows: list[BulkRowResult]
+
+
+# ------------------------------------------------------ support contacts ----
+
+
+class SupportContactOut(BaseModel):
+    """Offline help-directory entry. Phone is stored in full — these are
+    institutional service numbers the tablet dials, not participant PII."""
+
+    contact_id: str
+    role: str
+    scope_type: Literal["global", "community"]
+    community_code: str | None
+    phone: str
+    escalation_phone: str | None
+    languages: list[str]
+    operating_hours: str
+    active_from: str | None
+    active_to: str | None
+    display_priority: int
+    status: Literal["active", "inactive"]
+    updated_at_utc: datetime
+
+
+class SupportContactAddRequest(BaseModel):
+    contact_id: str = Field(min_length=3, max_length=16, pattern=r"^[A-Z0-9-]+$")
+    role: str = Field(min_length=2, max_length=120)
+    scope_type: Literal["global", "community"]
+    community_code: str | None = None
+    phone: str = Field(min_length=7, max_length=32, pattern=r"^[+0-9 ()-]+$")
+    escalation_phone: str | None = Field(default=None, max_length=32)
+    languages: list[str] = Field(default_factory=lambda: ["samburu"])
+    operating_hours: str = Field(default="", max_length=120)
+    active_from: str | None = Field(default=None, max_length=10)
+    active_to: str | None = Field(default=None, max_length=10)
+    display_priority: int = Field(default=100, ge=1, le=999)
+
+
+class SupportContactPatchRequest(BaseModel):
+    role: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, min_length=7, max_length=32)
+    escalation_phone: str | None = Field(default=None, max_length=32)
+    languages: list[str] | None = None
+    operating_hours: str | None = Field(default=None, max_length=120)
+    active_from: str | None = Field(default=None, max_length=10)
+    active_to: str | None = Field(default=None, max_length=10)
+    display_priority: int | None = Field(default=None, ge=1, le=999)
+    status: Literal["active", "inactive"] | None = None
