@@ -320,6 +320,35 @@ class Language(Base):
     )
 
 
+class SupportContact(Base):
+    """Offline help directory entry — the official service numbers the
+    tablet surfaces for help and referrals (CHP, clinic, safeguarding,
+    SND office). These are institutional contacts, not participant PII:
+    the phone is stored in full because the tablet's help affordance
+    dials it. Scoped programme-wide or to one community."""
+
+    __tablename__ = "support_contacts"
+
+    contact_id: Mapped[str] = mapped_column(String(16), primary_key=True)  # SUP-001
+    role: Mapped[str] = mapped_column(String(120))  # "Community Health Promoter - Maralal"
+    scope_type: Mapped[str] = mapped_column(String(16))  # global | community
+    community_code: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("communities.community_code"), nullable=True
+    )
+    phone: Mapped[str] = mapped_column(String(32))  # full MSISDN - the tablet dials it
+    escalation_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    languages: Mapped[str] = mapped_column(String(120), default="samburu")  # csv: samburu,sw
+    operating_hours: Mapped[str] = mapped_column(String(120), default="")
+    active_from: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ISO date
+    active_to: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    display_priority: Mapped[int] = mapped_column(Integer, default=100)
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | inactive
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class SyncedEntity(Base):
     """Idempotent landing table: INSERT ... ON CONFLICT (entity_uuid) DO NOTHING."""
 
