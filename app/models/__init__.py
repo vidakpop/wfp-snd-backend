@@ -226,6 +226,9 @@ class ContentPackage(Base):
     package_version: Mapped[str] = mapped_column(String(64), primary_key=True)
     audience_track: Mapped[str] = mapped_column(String(16))  # MIL | HUSBAND | PBW
     manifest_sha256: Mapped[str] = mapped_column(String(64))
+    # Frozen canonical manifest snapshot (0012) — packages/latest serves
+    # exactly what was published, never a recomputation from live state.
+    manifest_json: Mapped[str] = mapped_column(Text, default="{}")
     bundle_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     approval_status: Mapped[str] = mapped_column(String(32), default="draft_placeholder")
     publishable: Mapped[bool] = mapped_column(Boolean, default=False)
