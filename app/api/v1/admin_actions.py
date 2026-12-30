@@ -26,6 +26,7 @@ from app.core.security import (
     ROLE_ADMIN,
     ROLE_ME_READONLY,
     Principal,
+    create_device_token,
     require_admin_role,
 )
 from app.models import AlertEvent, AlertRecord, Community, TabletDevice
@@ -41,6 +42,7 @@ from app.services.audit import (
     ALERT_RESOLVED,
     DEVICE_RESTORED,
     DEVICE_REVOKED,
+    DEVICE_TOKEN_MINTED,
     record,
 )
 
@@ -229,6 +231,38 @@ async def _device_response(
         community_code=community.community_code if community else None,
         community_name=community.display_name if community else None,
     )
+
+
+@router.post(
+    "/devices/{device_id}/token",
+    summary="Mint this tablet's device JWT (ADMIN only, audited)",
+)
+async def mint_device_token(
+    device_id: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> dict[str, str]:
+    """Provisioning step: the per-device JWT the tablet presents to every
+    /api/v1 call (sync, device-check, packages). Minted once per tablet,
+    shown once, audited — the admin pastes it into the tablet's provisioning
+    profile during setup. Re-minting is a rotation: the previous token
+    keeps working until its exp (tokens are stateless); revoke the device
+    to cut off access immediately."""
+    device = await _get_device_or_404(device_id, session)
+    token = create_device_token(device.tablet_device_id)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=DEVICE_TOKEN_MINTED,
+        target=device.tablet_device_id,
+    )
+    await session.commit()
+    return {
+        "tablet_device_id": device.tablet_device_id,
+        "device_profile": device.device_profile,
+        "device_token": token,
+    }
 
 
 @router.post(

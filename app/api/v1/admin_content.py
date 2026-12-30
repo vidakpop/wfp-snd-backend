@@ -856,6 +856,9 @@ async def publish_module(
             package_version=package_version,
             audience_track=module.audience_track,
             manifest_sha256=manifest_sha256,
+            # Frozen snapshot of the canonical manifest — packages/latest
+            # serves THIS, never a recomputation from live module state.
+            manifest_json=canonical,
             # The bundle packaging pipeline fills this; never fabricated here.
             bundle_url=None,
             approval_status="published",
@@ -866,6 +869,7 @@ async def publish_module(
         # Same-second republish refreshes the row in place (idempotent).
         package.audience_track = module.audience_track
         package.manifest_sha256 = manifest_sha256
+        package.manifest_json = canonical
         package.approval_status = "published"
         package.publishable = True
 

@@ -129,12 +129,16 @@ async def test_payload_sha_mismatch_rejected(client: AsyncClient, device_headers
 
 
 async def test_phase_1b_stubs_are_honest(client: AsyncClient, device_headers: dict):
-    """Excel exports are now REAL (auth-guarded) — packages/usb remain honest
-    501 stubs until their sprints land."""
+    """Excel exports and package delivery are now REAL (auth-guarded) — usb
+    upload remains an honest 501 stub until its sprint lands."""
     r = await client.get("/api/v1/reports/wfp-simplified.xlsx")
     assert r.status_code == 401  # real endpoint: auth required, not a stub
+    # packages/latest is REAL now (A09 delivery): auth-gated, and an empty
+    # registry answers 404 — never a fabricated package. USB stays a stub.
     r = await client.get("/api/v1/packages/latest")
-    assert r.status_code == 501
+    assert r.status_code == 401  # real endpoint: device auth required
+    r = await client.get("/api/v1/packages/latest?profile=FACILITATOR", headers=device_headers)
+    assert r.status_code == 404  # real endpoint, no published package yet
     r = await client.post("/api/v1/sync/usb-upload")
     assert r.status_code == 501
 
