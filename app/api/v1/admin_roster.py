@@ -29,7 +29,7 @@ Deletes — interlink integrity is the hard rule:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +58,7 @@ from app.schemas.admin_programme import (
     DeviceAssignmentRequest,
     DeviceOut,
     FacilitatorListItem,
+    FacilitatorPatchRequest,
     ParticipantOut,
 )
 from app.services.audit import (
@@ -68,6 +69,7 @@ from app.services.audit import (
     COMMUNITY_PATCHED,
     DEVICE_ASSIGNED,
     FACILITATOR_DELETED,
+    FACILITATOR_UPDATED,
     PARTICIPANT_CREATED,
     PARTICIPANT_DELETED,
     record,
@@ -394,6 +396,85 @@ async def patch_cohort(
     await session.commit()
     await session.refresh(cohort)
     return await _cohort_out(session, cohort)
+
+
+@router.patch(
+    "/facilitators/{facilitator_code}",
+    response_model=FacilitatorListItem,
+    summary="Edit facilitator metadata (partial; code and device link are fixed)",
+)
+async def patch_facilitator(
+    facilitator_code: str,
+    body: FacilitatorPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> FacilitatorListItem:
+    facilitator = await session.scalar(
+        select(Facilitator).where(Facilitator.facilitator_code == facilitator_code)
+    )
+    if facilitator is None:
+        raise _missing("facilitator", facilitator_code)
+
+    changed_fields: list[str] = []
+    for field in ("display_name", "email", "languages", "status", "staff_reference"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(facilitator, field, value)
+            changed_fields.append(field)
+    if not changed_fields:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No editable fields supplied",
+        )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=FACILITATOR_UPDATED,
+        target=facilitator.facilitator_code,
+        detail={"fields": changed_fields},
+    )
+    await session.commit()
+    await session.refresh(facilitator)
+
+    # Roster item with the honest outer joins: a facilitator without a
+    # device (or a device without a community) still answers with nulls.
+    device = (
+        await session.get(TabletDevice, facilitator.device_id)
+        if facilitator.device_id
+        else None
+    )
+    community = (
+        await session.get(Community, device.community_id)
+        if device is not None and device.community_id
+        else None
+    )
+    current_cohorts = (
+        await session.scalars(
+            select(Cohort.group_code)
+            .join(
+                FacilitatorAssignment,
+                and_(
+                    FacilitatorAssignment.facilitator_id == facilitator.id,
+                    FacilitatorAssignment.is_current.is_(True),
+                ),
+            )
+            .where(FacilitatorAssignment.cohort_id == Cohort.id)
+            .order_by(Cohort.group_code)
+        )
+    ).all()
+    return FacilitatorListItem(
+        facilitator_code=facilitator.facilitator_code,
+        display_name=facilitator.display_name,
+        status=facilitator.status,
+        languages=[
+            lang.strip() for lang in facilitator.languages.split(",") if lang.strip()
+        ],
+        device_id=facilitator.device_id,
+        community_code=community.community_code if community else None,
+        community_name=community.display_name if community else None,
+        cohort_codes=sorted(current_cohorts),
+    )
 
 
 @router.post(

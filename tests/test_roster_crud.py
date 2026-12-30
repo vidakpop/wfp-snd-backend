@@ -898,3 +898,121 @@ async def test_bulk_communities_missing_columns_422(
     )
     assert r.status_code == 422
     assert "display_name" in r.json()["detail"]
+
+
+# ------------------------------------------------- facilitator metadata edit --
+
+
+@pytest.mark.asyncio
+async def test_patch_facilitator_metadata(
+    client, session_maker, seeded, admin_headers
+) -> None:
+    created = await client.post(
+        "/api/v1/admin/facilitators",
+        headers=admin_headers,
+        json={
+            "facilitator_code": FAC_UNASSIGNED,
+            "display_name": "Free Fac",
+            "languages": "samburu",
+        },
+    )
+    assert created.status_code == 201
+
+    r = await client.patch(
+        f"/api/v1/admin/facilitators/{FAC_UNASSIGNED}",
+        headers=admin_headers,
+        json={
+            "display_name": "Renamed Fac",
+            "email": "renamed@example.org",
+            "languages": "samburu,sw",
+            "status": "on_leave",
+            "staff_reference": "SND-014",
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["facilitator_code"] == FAC_UNASSIGNED
+    assert body["display_name"] == "Renamed Fac"
+    assert body["status"] == "on_leave"
+    assert body["languages"] == ["samburu", "sw"]
+    assert body["cohort_codes"] == []
+
+    row = await _get(session_maker, Facilitator, facilitator_code=FAC_UNASSIGNED)
+    assert row is not None
+    assert row.email == "renamed@example.org"
+    assert row.staff_reference == "SND-014"
+    assert row.status == "on_leave"
+
+    audits = await _audit_rows(session_maker, "FACILITATOR_UPDATED")
+    assert [a.target for a in audits] == [FAC_UNASSIGNED]
+    assert sorted(audits[0].detail["fields"]) == [
+        "display_name",
+        "email",
+        "languages",
+        "staff_reference",
+        "status",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_patch_facilitator_partial_and_idempotent(
+    client, admin_headers
+) -> None:
+    await client.post(
+        "/api/v1/admin/facilitators",
+        headers=admin_headers,
+        json={"facilitator_code": FAC_UNASSIGNED, "display_name": "Free Fac"},
+    )
+    first = await client.patch(
+        f"/api/v1/admin/facilitators/{FAC_UNASSIGNED}",
+        headers=admin_headers,
+        json={"status": "on_leave"},
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "on_leave"
+    # display_name untouched by the partial patch
+    assert first.json()["display_name"] == "Free Fac"
+
+
+@pytest.mark.asyncio
+async def test_patch_facilitator_empty_patch_422(client, admin_headers) -> None:
+    await client.post(
+        "/api/v1/admin/facilitators",
+        headers=admin_headers,
+        json={"facilitator_code": FAC_UNASSIGNED, "display_name": "Free Fac"},
+    )
+    r = await client.patch(
+        f"/api/v1/admin/facilitators/{FAC_UNASSIGNED}",
+        headers=admin_headers,
+        json={},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "No editable fields supplied"
+
+
+@pytest.mark.asyncio
+async def test_patch_facilitator_unknown_404(client, admin_headers) -> None:
+    r = await client.patch(
+        "/api/v1/admin/facilitators/FAC-NOPE",
+        headers=admin_headers,
+        json={"display_name": "Nobody"},
+    )
+    assert r.status_code == 404
+    assert "FAC-NOPE" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_patch_facilitator_requires_admin(
+    client, admin_headers, me_headers
+) -> None:
+    await client.post(
+        "/api/v1/admin/facilitators",
+        headers=admin_headers,
+        json={"facilitator_code": FAC_UNASSIGNED, "display_name": "Free Fac"},
+    )
+    r = await client.patch(
+        f"/api/v1/admin/facilitators/{FAC_UNASSIGNED}",
+        headers=me_headers,
+        json={"display_name": "Nope"},
+    )
+    assert r.status_code == 403
