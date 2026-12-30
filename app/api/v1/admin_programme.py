@@ -640,7 +640,7 @@ async def list_facilitators(
     rows = (
         await session.execute(
             select(Facilitator, Community)
-            .join(TabletDevice, Facilitator.device_id == TabletDevice.tablet_device_id)
+            .outerjoin(TabletDevice, Facilitator.device_id == TabletDevice.tablet_device_id)
             .outerjoin(Community, TabletDevice.community_id == Community.id)
             .order_by(Facilitator.facilitator_code)
         )
@@ -674,7 +674,7 @@ async def get_facilitator(
     row = (
         await session.execute(
             select(Facilitator, Community)
-            .join(TabletDevice, Facilitator.device_id == TabletDevice.tablet_device_id)
+            .outerjoin(TabletDevice, Facilitator.device_id == TabletDevice.tablet_device_id)
             .outerjoin(Community, TabletDevice.community_id == Community.id)
             .where(Facilitator.facilitator_code == facilitator_code)
         )
