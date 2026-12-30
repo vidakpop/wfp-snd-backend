@@ -294,6 +294,44 @@ class AssignFacilitatorRequest(BaseModel):
     valid_to: str | None = Field(default=None, max_length=16)
     note: str | None = Field(default=None, max_length=255)
 
+
+class CreateParticipantRequest(BaseModel):
+    """Single participant create — the bulk import's per-row logic, one row.
+
+    The cohort determines the audience (no audience field to get wrong);
+    language and status are the same closed sets the bulk import accepts.
+    """
+
+    participant_code: str = Field(min_length=3, max_length=48, pattern=r"^[A-Z0-9-]+$")
+    group_code: str = Field(min_length=3, max_length=32)
+    preferred_language: Literal["samburu", "sw"] = "samburu"
+    status: Literal["active", "inactive"] = "active"
+
+
+class CohortPatchRequest(BaseModel):
+    """Partial cohort metadata edit.
+
+    Only non-key, non-linked fields are editable: group_code is the stable
+    roster key, audience fixes the content track participants were
+    recruited for, and community_id is the device/participant interlink —
+    none of them move here.
+    """
+
+    cohort_name: str | None = Field(default=None, min_length=1, max_length=120)
+    start_date: str | None = Field(default=None, max_length=16)
+    target_module: str | None = Field(default=None, max_length=32)
+    meeting_schedule: str | None = Field(default=None, max_length=120)
+    roster_size: int | None = Field(default=None, ge=0)
+    active: bool | None = None
+
+
+class DeleteResult(BaseModel):
+    """Confirmation for a guarded hard delete (the audit row is the ledger)."""
+
+    entity: str
+    code: str
+    deleted: bool = True
+
 # --------------------------------------------------- edits + bulk imports --
 
 
