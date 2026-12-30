@@ -1,4 +1,4 @@
-"""Bulk roster imports — facilitator and participant CSV uploads.
+"""Bulk roster imports — facilitator, participant and community CSV uploads.
 
 Contract:
 - Header contract = the portal upload templates (required columns
@@ -6,7 +6,9 @@ Contract:
 - Per-row results: one row never blocks the file — every row is
   reported as created/updated/error with the server's reason.
   Participant codes are upsert keys: re-importing the same file
-  updates in place and creates zero duplicates.
+  updates in place and creates zero duplicates. Facilitators and
+  communities are create-only: an existing code is a row error,
+  never a silent overwrite.
 - Privacy (§04/KDPA): a `pin` column is rejected outright; IVR phone
   numbers are stored only as salted hashes, and consent (ivr_opt_in)
   is NEVER assumed from an import — it is recorded separately.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -55,6 +58,11 @@ _FAC_REQUIRED = (
 )
 _FAC_STATUSES = {"active", "on_leave", "inactive"}
 _PART_REQUIRED = ("participant_code", "community", "group", "audience", "language", "status")
+_COMM_REQUIRED = ("community_id", "display_name")
+# Same code shape the single-create endpoint enforces via CODE_FIELD.
+_CODE_RE = re.compile(r"^[A-Z0-9-]{3,32}$")
+_ACTIVE_TRUE = {"true", "1", "yes"}
+_ACTIVE_FALSE = {"false", "0", "no"}
 
 
 def _read_rows(csv_text: str, required: tuple[str, ...]) -> list[dict[str, str]]:
@@ -175,6 +183,94 @@ async def bulk_facilitators(
         actor_role=principal.role,
         action=BULK_IMPORT,
         target="facilitators",
+        detail={
+            "rows": len(rows),
+            "created": created,
+            "errors": len(rows) - created,
+        },
+    )
+    await session.commit()
+    return BulkImportResult(
+        created_count=created,
+        error_count=len(rows) - created,
+        rows=results,
+    )
+
+
+@router.post(
+    "/communities/bulk",
+    response_model=BulkImportResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="Bulk import communities from CSV (create-only, per-row results)",
+)
+async def bulk_communities(
+    body: BulkImportRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> BulkImportResult:
+    """Create-only (like facilitators): an existing community_code is a row
+    error, never an overwrite — communities anchor cohorts and devices, so
+    an import must not silently redefine one."""
+    rows = _read_rows(body.csv, _COMM_REQUIRED)
+    results: list[BulkRowResult] = []
+    created = 0
+
+    for i, row in enumerate(rows, start=2):  # header is row 1
+        code = row["community_id"]
+        try:
+            if not code:
+                raise ValueError("community_id is empty")
+            if not _CODE_RE.fullmatch(code):
+                raise ValueError(
+                    "community_id must be 3-32 characters: uppercase "
+                    "letters, digits or hyphens"
+                )
+            display_name = row["display_name"]
+            if not display_name:
+                raise ValueError("display_name is empty")
+            dup = await session.scalar(
+                select(Community).where(Community.community_code == code)
+            )
+            if dup is not None:
+                raise ValueError(f"community {code!r} already exists")
+
+            active = True  # the model default when the column is absent
+            raw_active = row.get("active")
+            if raw_active:
+                low = raw_active.lower()
+                if low in _ACTIVE_TRUE:
+                    active = True
+                elif low in _ACTIVE_FALSE:
+                    active = False
+                else:
+                    raise ValueError("active must be true or false")
+
+            session.add(
+                Community(
+                    community_code=code,
+                    display_name=display_name,
+                    ward=row.get("ward") or None,
+                    active=active,
+                )
+            )
+            await session.commit()
+            created += 1
+            results.append(
+                BulkRowResult(row=i, status="created", code=code, error=None)
+            )
+        except ValueError as exc:
+            await session.rollback()
+            results.append(
+                BulkRowResult(row=i, status="error", code=code or None, error=str(exc))
+            )
+
+    # One audit row per import (not per data row): counts in detail.
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=BULK_IMPORT,
+        target="communities",
         detail={
             "rows": len(rows),
             "created": created,

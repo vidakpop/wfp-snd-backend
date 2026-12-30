@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -390,3 +390,292 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
         "alerts": alert_rows,
         "alert_events": event_rows,
     }
+
+
+# ------------------------------------------------------ per-entity exports --
+# One-sheet workbooks for the admin portal's per-entity export buttons.
+# Same engine and privacy invariants as the reports above: participants
+# are opaque codes only — msisdn_hash, names and phone numbers never
+# appear in any column.
+
+
+def build_entity_workbook(
+    *,
+    sheet_title: str,
+    title: str,
+    note: str | None,
+    headers: list[str],
+    rows: list[list[object]],
+) -> bytes:
+    """Single-sheet workbook: bold frozen header, autofilter, as-of title."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    ws = _sheet(wb, sheet_title)
+    _title(ws, title, note)
+    _write_table(ws, headers, rows)
+    # Autofilter spans header row 2 through the last data row (or row 2
+    # itself when the table is empty — an honest empty export).
+    last_row = max(len(rows) + 2, 2)
+    ws.auto_filter.ref = f"A2:{get_column_letter(len(headers))}{last_row}"
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+async def build_communities_export(session: AsyncSession) -> bytes:
+    communities = (await session.scalars(select(Community))).all()
+    cohort_counts = {
+        community_id: int(count)
+        for community_id, count in (
+            await session.execute(
+                select(Cohort.community_id, func.count()).group_by(
+                    Cohort.community_id
+                )
+            )
+        ).all()
+    }
+    device_counts = {
+        community_id: int(count)
+        for community_id, count in (
+            await session.execute(
+                select(TabletDevice.community_id, func.count()).group_by(
+                    TabletDevice.community_id
+                )
+            )
+        ).all()
+    }
+    rows = [
+        [
+            c.community_code,
+            c.display_name,
+            c.county or "—",
+            c.subcounty or "—",
+            c.ward or "—",
+            c.default_language,
+            "yes" if c.active else "archived",
+            cohort_counts.get(c.id, 0),
+            device_counts.get(c.id, 0),
+            c.created_at_utc.strftime("%Y-%m-%d"),
+        ]
+        for c in sorted(communities, key=lambda x: x.community_code)
+    ]
+    return build_entity_workbook(
+        sheet_title="Communities",
+        title="Communities",
+        note=None,
+        headers=[
+            "Code",
+            "Name",
+            "County",
+            "Subcounty",
+            "Ward",
+            "Language",
+            "Active",
+            "Cohorts",
+            "Devices",
+            "Created (UTC)",
+        ],
+        rows=rows,
+    )
+
+
+async def build_participants_export(session: AsyncSession) -> bytes:
+    rows = (
+        await session.execute(
+            select(Participant, Cohort, Community)
+            .join(Cohort, Participant.cohort_id == Cohort.id)
+            .outerjoin(Community, Cohort.community_id == Community.id)
+            .order_by(Participant.participant_code)
+        )
+    ).all()
+    return build_entity_workbook(
+        sheet_title="Participants",
+        title="Coded participants",
+        note="Codes only — no names or phone numbers (§04).",
+        headers=[
+            "Participant code",
+            "Cohort",
+            "Community",
+            "Audience",
+            "Language",
+            "Status",
+            "IVR opted in",
+            "Registered (UTC)",
+        ],
+        rows=[
+            [
+                p.participant_code,
+                cohort.group_code,
+                community.community_code if community else "—",
+                cohort.audience,
+                p.preferred_language,
+                "active" if p.active else "inactive",
+                "yes" if p.ivr_opt_in else "no",
+                p.created_at_utc.strftime("%Y-%m-%d"),
+            ]
+            for p, cohort, community in rows
+        ],
+    )
+
+
+async def _current_cohort_codes_by_facilitator(
+    session: AsyncSession,
+) -> dict[str, list[str]]:
+    by_facilitator: dict[str, list[str]] = {}
+    for facilitator_code, group_code in (
+        await session.execute(
+            select(Facilitator.facilitator_code, Cohort.group_code)
+            .join(
+                FacilitatorAssignment,
+                FacilitatorAssignment.facilitator_id == Facilitator.id,
+            )
+            .join(Cohort, FacilitatorAssignment.cohort_id == Cohort.id)
+            .where(FacilitatorAssignment.is_current.is_(True))
+            .order_by(Cohort.group_code)
+        )
+    ).all():
+        by_facilitator.setdefault(facilitator_code, []).append(group_code)
+    return by_facilitator
+
+
+async def build_facilitators_export(session: AsyncSession) -> bytes:
+    # The schema has no facilitator.community column: community is derived
+    # from the facilitator's tablet (same rule as the roster list endpoint).
+    current_cohorts = await _current_cohort_codes_by_facilitator(session)
+    rows = (
+        await session.execute(
+            select(Facilitator, Community)
+            .outerjoin(
+                TabletDevice, Facilitator.device_id == TabletDevice.tablet_device_id
+            )
+            .outerjoin(Community, TabletDevice.community_id == Community.id)
+            .order_by(Facilitator.facilitator_code)
+        )
+    ).all()
+    return build_entity_workbook(
+        sheet_title="Facilitators",
+        title="Facilitator roster",
+        note=None,
+        headers=[
+            "Code",
+            "Name",
+            "Status",
+            "Languages",
+            "Community",
+            "Cohorts",
+            "Tablet",
+            "Created (UTC)",
+        ],
+        rows=[
+            [
+                f.facilitator_code,
+                f.display_name,
+                f.status,
+                f.languages,
+                community.community_code if community else "—",
+                ", ".join(current_cohorts.get(f.facilitator_code, [])) or "—",
+                f.device_id or "—",
+                f.created_at_utc.strftime("%Y-%m-%d"),
+            ]
+            for f, community in rows
+        ],
+    )
+
+
+async def build_cohorts_export(session: AsyncSession) -> bytes:
+    assignments = await _current_assignments(session)  # group_code → [codes]
+    rows = (
+        await session.execute(
+            select(Cohort, Community)
+            .outerjoin(Community, Cohort.community_id == Community.id)
+            .order_by(Cohort.group_code)
+        )
+    ).all()
+    return build_entity_workbook(
+        sheet_title="Cohorts",
+        title="Cohorts",
+        note=None,
+        headers=[
+            "Group code",
+            "Cohort name",
+            "Audience",
+            "Community",
+            "Roster size",
+            "Start date",
+            "Facilitators",
+            "Active",
+            "Target module",
+            "Meeting schedule",
+        ],
+        rows=[
+            [
+                c.group_code,
+                c.cohort_name,
+                c.audience,
+                community.community_code if community else "—",
+                c.roster_size,
+                c.start_date or "—",
+                ", ".join(assignments.get(c.group_code, [])) or "—",
+                "yes" if c.active else "no",
+                c.target_module or "—",
+                c.meeting_schedule or "—",
+            ]
+            for c, community in rows
+        ],
+    )
+
+
+async def build_devices_export(session: AsyncSession) -> bytes:
+    rows = (
+        await session.execute(
+            select(TabletDevice, Community)
+            .outerjoin(Community, TabletDevice.community_id == Community.id)
+            .order_by(TabletDevice.tablet_device_id)
+        )
+    ).all()
+    return build_entity_workbook(
+        sheet_title="Devices",
+        title="Tablet fleet",
+        note=None,
+        headers=[
+            "Device",
+            "Profile",
+            "Asset tag",
+            "Community",
+            "Cohort",
+            "Custodian",
+            "APK version",
+            "Roster version",
+            "Revoked",
+            "Last sync (UTC)",
+            "Last seen (UTC)",
+            "Battery %",
+            "Storage free GB",
+            "Queue rows",
+            "Provisioned (UTC)",
+        ],
+        rows=[
+            [
+                d.tablet_device_id,
+                d.device_profile,
+                d.asset_tag or "—",
+                community.community_code if community else "—",
+                d.group_cohort_id or "—",
+                d.custodian_code or "—",
+                d.apk_version or "—",
+                d.roster_version or "—",
+                "yes" if d.revoked else "no",
+                d.last_sync_at_utc.strftime("%Y-%m-%d %H:%M")
+                if d.last_sync_at_utc
+                else "never",
+                d.last_seen_at_utc.strftime("%Y-%m-%d %H:%M")
+                if d.last_seen_at_utc
+                else "never",
+                d.battery_pct if d.battery_pct is not None else "—",
+                d.storage_free_gb if d.storage_free_gb is not None else "—",
+                d.last_queue_rows if d.last_queue_rows is not None else "—",
+                d.provisioned_at_utc.strftime("%Y-%m-%d"),
+            ]
+            for d, community in rows
+        ],
+    )
