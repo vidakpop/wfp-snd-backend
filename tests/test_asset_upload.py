@@ -219,8 +219,11 @@ async def test_upload_png_registers_row_and_writes_file(
         "created": True,
     }
 
-    # Nothing leaked into the repo working tree.
-    assert not Path("var", "assets").exists()
+    # Nothing leaked into the repo working tree: the test writes only to its
+    # tmp_path storage. A dev server may legitimately hold var/assets from
+    # real uploads, so scope the check to THIS test's file — never assert
+    # global directory absence the test does not own.
+    assert not (Path("var") / "assets" / "MIL01" / "welcome_image__samburu.png").exists()
 
 
 async def test_upload_mp3_multi_chunk_and_type_derivation(
