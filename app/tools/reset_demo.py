@@ -47,7 +47,8 @@ WIPE_TABLES = [
 async def _counts(session) -> dict[str, int]:
     return {
         table: int(
-            session.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar() or 0
+            (await session.execute(text(f"SELECT COUNT(*) FROM {table}"))).scalar()
+            or 0
         )
         for table in WIPE_TABLES
     }
