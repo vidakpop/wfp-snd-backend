@@ -55,8 +55,11 @@ async def seeded_roster(session_maker: async_sessionmaker[AsyncSession]) -> None
             display_name="Facilitator 02",
             device_id=OTHER_DEVICE_ID,
         )
-        session.add_all([fac_own, fac_other])
+        # The device rows must land BEFORE the facilitators that reference
+        # them — CI's real PostgreSQL enforces the FK; SQLite does not.
         session.add(TabletDevice(tablet_device_id=OTHER_DEVICE_ID, device_profile="FACILITATOR"))
+        await session.flush()
+        session.add_all([fac_own, fac_other])
         await session.flush()
 
         session.add(
