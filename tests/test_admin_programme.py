@@ -332,6 +332,80 @@ async def test_cohorts_list_with_facilitator_join(
     assert by_code["GRP-BARG-HUSB-01"]["facilitator_code"] == "FAC-007"
 
 
+async def test_cohort_detail_read_model_pbw03(
+    admin_client: AsyncClient, admin_headers: dict[str, str]
+) -> None:
+    """The group read model groups the whole delivery spine for a seeded
+    roster cohort: facts, geography, assignment history, paged roster,
+    and the devices that pull the roster manifest."""
+    r = await admin_client.get(
+        "/api/v1/admin/cohorts/GRP-SMBC-PBW-03", headers=admin_headers
+    )
+    assert r.status_code == 200
+    body = r.json()
+
+    assert body["cohort"]["group_code"] == "GRP-SMBC-PBW-03"
+    assert body["cohort"]["audience"] == "PBW"
+    assert body["community"] == {
+        "community_code": "COM-SMBC",
+        "display_name": "Maralal Central",
+    }
+
+    # Custodianship transfer preserved: FAC-001 current, FAC-003 history.
+    assignments = body["cohort"]["assignments"]
+    current = [a for a in assignments if a["is_current"]]
+    assert [(a["facilitator_code"], a["cohort_code"]) for a in current] == [
+        ("FAC-001", "GRP-SMBC-PBW-03")
+    ]
+    assert any(
+        a["facilitator_code"] == "FAC-003" and not a["is_current"]
+        for a in assignments
+    )
+
+    # The 80-person rotation roster, register order.
+    assert body["participants_total"] == 80
+    assert len(body["participants"]) == 80
+    codes = [p["participant_code"] for p in body["participants"]]
+    assert codes == sorted(codes)
+    assert all(p["cohort_code"] == "GRP-SMBC-PBW-03" for p in body["participants"])
+
+    # Devices pulling this roster: pinned household tablets + the current
+    # facilitator's tablet (manifest scope).
+    device_ids = {d["tablet_device_id"] for d in body["devices"]}
+    assert {"TAB-SMB-H-001", "TAB-SMB-C-001"} <= device_ids
+
+    # Roster paging.
+    r = await admin_client.get(
+        "/api/v1/admin/cohorts/GRP-SMBC-PBW-03",
+        params={"roster_limit": 10, "roster_offset": 70},
+        headers=admin_headers,
+    )
+    assert r.status_code == 200
+    assert len(r.json()["participants"]) == 10
+
+
+async def test_cohort_detail_roll_call_group_and_404(
+    admin_client: AsyncClient, admin_headers: dict[str, str]
+) -> None:
+    r = await admin_client.get(
+        "/api/v1/admin/cohorts/GRP-SMBC-MIL-01", headers=admin_headers
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["cohort"]["audience"] == "MIL"
+    assert body["community"]["community_code"] == "COM-SMBC"
+    assert any(
+        a["facilitator_code"] == "FAC-001" and a["is_current"]
+        for a in body["cohort"]["assignments"]
+    )
+    assert "TAB-SMB-C-001" in {d["tablet_device_id"] for d in body["devices"]}
+
+    r = await admin_client.get(
+        "/api/v1/admin/cohorts/GRP-NOPE-404", headers=admin_headers
+    )
+    assert r.status_code == 404
+
+
 async def test_devices_list_bands(
     admin_client: AsyncClient, admin_headers: dict[str, str]
 ) -> None:

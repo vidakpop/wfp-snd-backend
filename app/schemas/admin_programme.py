@@ -156,6 +156,25 @@ class CohortListItem(BaseModel):
     facilitator_name: str | None
 
 
+class CohortDetail(BaseModel):
+    """Single-group read model — the delivery-spine hub (admin §03).
+
+    The group is the unit of delivery: this carries the group facts with
+    full assignment history, the paged roster in register order (by code),
+    and the devices that pull this group's roster manifest — a tablet
+    pinned to the group (`group_cohort_id`) or hosting a currently
+    assigned facilitator, the same scope the device manifest computes
+    (roster.py). `participants_total` is the honest row count; MIL and
+    HUSBAND cohorts may run roll-call-only with an empty roster.
+    """
+
+    cohort: CohortOut
+    community: CommunityRef | None
+    participants: list[ParticipantOut]
+    participants_total: int
+    devices: list[DeviceOut]
+
+
 # ------------------------------------------------------------- participants
 
 
