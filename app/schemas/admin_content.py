@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 AudienceTrack = Literal["MIL", "HUSBAND", "PBW"]
 ModuleStatus = Literal["draft", "review", "published", "retired"]
 AssetType = Literal["audio", "video", "image", "document"]
-AssetLanguage = Literal["samburu", "sw"]
+AssetLanguage = Literal["samburu", "sw", "en"]
 GameCode = Literal["G01", "G02", "G03", "G04", "G05"]
 
 # Human labels for the five reusable game templates (developer brief v1.2).

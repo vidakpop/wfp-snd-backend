@@ -183,6 +183,12 @@ LANGUAGE_SEED_ROWS: list[dict[str, str]] = [
         "status": "active",
         "notes": "Approved secondary language for facilitator reference.",
     },
+    {
+        "code": "en",
+        "label": "English",
+        "status": "active",
+        "notes": "Programme English for review, facilitator guide and partner QA.",
+    },
 ]
 
 
