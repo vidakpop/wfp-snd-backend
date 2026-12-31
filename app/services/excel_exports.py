@@ -582,6 +582,87 @@ async def build_facilitators_export(session: AsyncSession) -> bytes:
     )
 
 
+async def build_group_roster_export(
+    session: AsyncSession, group_code: str
+) -> bytes | None:
+    """The call-out roster for ONE group — the single name-bearing export.
+
+    PRV-02 makes the master roster the only sanctioned home for names; the
+    printed call-out sheet is the operational artifact facilitators read
+    roll call from. Note says RESTRICTED; audit fires on download.
+    """
+    row = (
+        await session.execute(
+            select(Cohort, Community)
+            .outerjoin(Community, Cohort.community_id == Community.id)
+            .where(Cohort.group_code == group_code)
+        )
+    ).first()
+    if row is None:
+        return None
+    cohort, community = row
+
+    current_facilitators = (
+        await session.execute(
+            select(Facilitator.display_name)
+            .join(
+                FacilitatorAssignment,
+                FacilitatorAssignment.facilitator_id == Facilitator.id,
+            )
+            .where(
+                FacilitatorAssignment.cohort_id == cohort.id,
+                FacilitatorAssignment.is_current.is_(True),
+            )
+            .order_by(Facilitator.display_name)
+        )
+    ).scalars().all()
+
+    participants = (
+        await session.scalars(
+            select(Participant)
+            .where(Participant.cohort_id == cohort.id)
+            .order_by(Participant.participant_code)
+        )
+    ).all()
+
+    return build_entity_workbook(
+        sheet_title="Call-out roster",
+        title=(
+            f"Call-out roster — {cohort.cohort_name} ({cohort.group_code})"
+            f" · {community.display_name if community else '—'}"
+            f" · Facilitator: {', '.join(current_facilitators) or 'unassigned'}"
+        ),
+        note=(
+            "RESTRICTED — contains participant names (master roster, PRV-02)."
+            " Print for roll call; do not leave the sheet unattended in the"
+            " field."
+        ),
+        headers=[
+            "#",
+            "Participant code",
+            "Roster name",
+            "Register PIN",
+            "Language",
+            "IVR opted in",
+            "Present",
+            "Notes / signature",
+        ],
+        rows=[
+            [
+                n,
+                p.participant_code,
+                p.display_name or "—",
+                p.pin_display or "—",
+                p.preferred_language,
+                "yes" if p.ivr_opt_in else "no",
+                "",
+                "",
+            ]
+            for n, p in enumerate(participants, start=1)
+        ],
+    )
+
+
 async def build_cohorts_export(session: AsyncSession) -> bytes:
     assignments = await _current_assignments(session)  # group_code → [codes]
     rows = (

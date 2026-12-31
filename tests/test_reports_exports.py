@@ -107,3 +107,52 @@ async def test_exports_open_to_me_readonly(
 async def test_exports_require_auth(client) -> None:
     r = await client.get("/api/v1/reports/wfp-simplified.xlsx")
     assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_group_roster_export_is_restricted_but_complete(
+    client, seeded, admin_headers, me_headers
+) -> None:
+    # Give the seeded participant a master-roster name via the audited patch.
+    r = await client.patch(
+        f"/api/v1/admin/participants/{PART}",
+        headers=admin_headers,
+        json={"display_name": "Nalamon Lenguroi"},
+    )
+    assert r.status_code == 200
+
+    r = await client.get(
+        f"/api/v1/admin/cohorts/{COHORT}/roster.xlsx", headers=admin_headers
+    )
+    assert r.status_code == 200
+    assert "roster-GRP-TST-001" in r.headers["content-disposition"]
+    sheet = load_workbook(io.BytesIO(r.content)).active
+    # Column header row (after the title/notes banner).
+    header_row = next(
+        row
+        for row in sheet.iter_rows(max_row=6)
+        if "Participant code" in [c.value for c in row]
+    )
+    headers = [c.value for c in header_row]
+    assert "Roster name" in headers and "Present" in headers
+    assert "Notes / signature" in headers
+    # The one name-bearing sheet carries the RESTRICTED banner (C1) + name.
+    banner = " ".join(
+        str(c.value or "") for c in next(sheet.iter_rows(max_row=1))
+    )
+    assert "RESTRICTED" in banner
+    values = [
+        [c.value for c in row] for row in sheet.iter_rows(min_row=header_row[0].row + 1)
+    ]
+    roster_row = next(v for v in values if v and v[1] == PART)
+    assert roster_row[2] == "Nalamon Lenguroi"
+
+    # Read-only staff may download too (reports precedent); 404 otherwise.
+    r = await client.get(
+        f"/api/v1/admin/cohorts/{COHORT}/roster.xlsx", headers=me_headers
+    )
+    assert r.status_code == 200
+    r = await client.get(
+        "/api/v1/admin/cohorts/GRP-NOPE/roster.xlsx", headers=admin_headers
+    )
+    assert r.status_code == 404
