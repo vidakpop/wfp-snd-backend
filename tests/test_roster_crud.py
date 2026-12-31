@@ -505,6 +505,9 @@ async def test_create_participant_single(
         "active": False,
         "ivr_opt_in": False,
         "ivr_consent_at_utc": None,
+        # OPTIONAL register PIN: None = not provisioned (the create call
+        # did not supply one; the tablet register hides the PIN row).
+        "pin_display": None,
     }
 
     row = await _get(session_maker, Participant, participant_code="PBW-TST-0002")

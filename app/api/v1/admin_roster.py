@@ -234,6 +234,7 @@ async def create_facilitator(
         languages=body.languages,
         status=body.status,
         device_id=body.device_id,
+        login_code=body.login_code,
     )
     session.add(facilitator)
     await session.commit()
@@ -422,7 +423,7 @@ async def patch_facilitator(
         raise _missing("facilitator", facilitator_code)
 
     changed_fields: list[str] = []
-    for field in ("display_name", "email", "languages", "status", "staff_reference"):
+    for field in ("display_name", "email", "languages", "status", "staff_reference", "login_code"):
         value = getattr(body, field)
         if value is not None:
             setattr(facilitator, field, value)
@@ -656,6 +657,7 @@ async def patch_participant_ivr_consent(
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
         ivr_consent_at_utc=participant.ivr_consent_at_utc,
+        pin_display=participant.pin_display,
     )
 
 
@@ -702,6 +704,7 @@ async def patch_participant_pin(
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
         ivr_consent_at_utc=participant.ivr_consent_at_utc,
+        pin_display=participant.pin_display,
     )
 
 
