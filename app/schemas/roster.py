@@ -48,7 +48,16 @@ class RosterParticipant(BaseModel):
     participant_code: str = Field(..., examples=["GRP-SMBC-MIL-01-P01"])
     group_code: str = Field(..., examples=["GRP-SMBC-MIL-01"])
     display_label: str = Field(..., examples=["Participant 01"])
+    # Roster name for the facilitator's roll-call register (encrypted at
+    # rest on device; still never in exports/analytics/audit). None when
+    # the admin has not recorded one — the register falls back to the
+    # code-derived label.
+    display_name: str | None = Field(None, examples=["Namunyak Ntapaiya"])
     pin: str | None = Field(None, examples=["0182"])
+    # True when the admin already recorded an IVR-linked phone for this
+    # participant (consent + captured) — the register then shows Linked
+    # instead of offering the link flow again.
+    ivr_linked: bool = False
     active: bool = True
 
 
