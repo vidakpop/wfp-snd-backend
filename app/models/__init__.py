@@ -147,6 +147,9 @@ class Participant(Base):
     )
     msisdn_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     internal_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # OPTIONAL register PIN (walkthrough 04): NULL = not provisioned; the
+    # tablet register hides the PIN affordance for that participant.
+    pin_display: Mapped[str | None] = mapped_column(String(12), nullable=True)
     created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
