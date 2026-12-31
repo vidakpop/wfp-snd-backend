@@ -156,15 +156,33 @@ class CohortListItem(BaseModel):
     facilitator_name: str | None
 
 
+class CohortSessionStats(BaseModel):
+    """Session roll-up for one group (typed projections, honest zeros).
+
+    `attendance_rate_pct` follows KPI-02: SUM(registered) / SUM(enrolled
+    per session) — None when the enrolled size is unknown (roster_size
+    not set), never a fabricated denominator.
+    """
+
+    sessions_total: int
+    sessions_completed: int
+    last_session_date_local: str | None
+    last_session_module_id: str | None
+    registered_total: int
+    guests_total: int
+    attendance_rate_pct: float | None
+
+
 class CohortDetail(BaseModel):
     """Single-group read model — the delivery-spine hub (admin §03).
 
     The group is the unit of delivery: this carries the group facts with
     full assignment history, the paged roster in register order (by code),
-    and the devices that pull this group's roster manifest — a tablet
-    pinned to the group (`group_cohort_id`) or hosting a currently
-    assigned facilitator, the same scope the device manifest computes
-    (roster.py). `participants_total` is the honest row count; MIL and
+    the devices that pull this group's roster manifest — a tablet pinned
+    to the group (`group_cohort_id`) or hosting a currently assigned
+    facilitator, the same scope the device manifest computes
+    (roster.py) — and the session stats from the typed delivery
+    projections. `participants_total` is the honest row count; MIL and
     HUSBAND cohorts may run roll-call-only with an empty roster.
     """
 
@@ -173,6 +191,54 @@ class CohortDetail(BaseModel):
     participants: list[ParticipantOut]
     participants_total: int
     devices: list[DeviceOut]
+    sessions: CohortSessionStats
+
+
+# ------------------------------------------------------------- delivery ----
+
+
+class SessionListItem(BaseModel):
+    """One synced session (typed projection row)."""
+
+    session_uuid: str
+    tablet_device_id: str | None
+    device_profile: str | None
+    delivery_mode: str | None
+    audience_track: str | None
+    module_id: str | None
+    facilitator_code: str | None
+    group_cohort_id: str | None
+    session_date_local: str | None
+    started_at_local: str | None
+    ended_at_local: str | None
+    completion_status: str | None
+    attendees_registered_count: int | None
+    attendees_guest_count: int | None
+    active_duration_sec: int | None
+    quiz_score_pct: float | None
+    # Register roll-call truth: attendance rows marked present.
+    present_count: int
+
+
+class AttendanceRowOut(BaseModel):
+    """One register roll-call row for a session (codes only, §04)."""
+
+    attendance_uuid: str
+    session_uuid: str
+    group_cohort_id: str | None
+    participant_code: str | None
+    display_label: str | None
+    present: bool | None
+    pin_display: str | None
+    ivr_linked: bool | None
+    ivr_mobile_masked: str | None
+    ivr_link_consent: bool | None
+    recorded_at_local: str | None
+
+
+class SessionDetail(BaseModel):
+    session: SessionListItem
+    attendance: list[AttendanceRowOut]
 
 
 # ------------------------------------------------------------- participants

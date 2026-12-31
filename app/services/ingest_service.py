@@ -29,6 +29,7 @@ from app.core.clock_reconcile import (
 from app.core.security import sign_ack_token
 from app.models import SyncBatchRecord, SyncedEntity
 from app.schemas.sync import SyncAckResponse, SyncBatch
+from app.services.delivery_projection import PROJECTED_ENTITIES
 
 
 def _ordering(payload: dict) -> tuple[int, int] | None:
@@ -80,7 +81,7 @@ class IngestService:
             verified_utc, trust_status = self._reconcile_row(
                 row.payload, header, server_received_at_utc, reconcile_needed
             )
-            inserted = await self._insert_row(
+            outcome = await self._insert_row(
                 row.entity_uuid,
                 row.entity_table,
                 header.tablet_device_id,
@@ -88,10 +89,19 @@ class IngestService:
                 verified_utc,
                 trust_status,
             )
-            if inserted:
+            if outcome == "inserted":
                 accepted += 1
             else:
                 deduped += 1
+            if outcome in ("inserted", "updated"):
+                await self._project_row(
+                    row.entity_table,
+                    row.entity_uuid,
+                    header.tablet_device_id,
+                    row.payload,
+                    verified_utc,
+                    trust_status,
+                )
 
         await self._record_batch(
             batch,
@@ -150,8 +160,14 @@ class IngestService:
         payload: dict,
         verified_utc: datetime | None,
         trust_status: str,
-    ) -> bool:
-        """True if inserted, False if an existing row was UPDATED or skipped.
+    ) -> str:
+        """Outcome: "inserted" | "updated" | "stale".
+
+        "stale" is a strictly-older snapshot that must not overwrite the
+        stored one; "updated" is a newer snapshot that landed. Both count
+        as deduped in the ack — the typed projection runs for inserted
+        and updated rows only, so it can never regress a session or an
+        attendance record to an older state.
 
         A field tablet is the single writer of its own entities, so a resent
         entity_uuid normally carries a NEWER snapshot (attendance updated with
@@ -195,9 +211,9 @@ class IngestService:
                     },
                 )
                 await self.db.execute(stmt)
-                return True
+                return "inserted"
             if _is_stale_snapshot(existing.payload, payload):
-                return False
+                return "stale"
             stmt = update(SyncedEntity).where(
                 SyncedEntity.entity_uuid == entity_uuid
             ).values(
@@ -206,19 +222,19 @@ class IngestService:
                 clock_trust_status=trust_status,
             )
             await self.db.execute(stmt)
-            return False
+            return "updated"
         # Portable path (SQLite tests / dev): aiosqlite savepoints are unreliable
         # after a failed insert (pysqlite quirk), so upsert explicitly.
         # The production guarantee lives on the PostgreSQL ON CONFLICT branch.
         existing = await self.db.get(SyncedEntity, entity_uuid)
         if existing is not None:
             if _is_stale_snapshot(existing.payload, payload):
-                return False
+                return "stale"
             existing.payload = payload
             existing.server_verified_utc = verified_utc
             existing.clock_trust_status = trust_status
             await self.db.flush()
-            return False
+            return "updated"
         self.db.add(
             SyncedEntity(
                 entity_uuid=entity_uuid,
@@ -230,7 +246,33 @@ class IngestService:
             )
         )
         await self.db.flush()
-        return True
+        return "inserted"
+
+    async def _project_row(
+        self,
+        entity_table: str,
+        entity_uuid: str,
+        tablet_device_id: str,
+        payload: dict,
+        verified_utc: datetime | None,
+        trust_status: str,
+    ) -> None:
+        """Typed delivery projection (Phase 1B): sessions and
+        attendance_records land normalised in the SAME transaction, so
+        the admin read side never races the landing zone. Unknown entity
+        tables stay in synced_entities only (media, interactions...
+        project when their reporting surfaces land)."""
+        projector = PROJECTED_ENTITIES.get(entity_table)
+        if projector is None:
+            return
+        await projector(
+            self.db,
+            entity_uuid,
+            tablet_device_id,
+            payload,
+            verified_utc,
+            trust_status,
+        )
 
     async def _record_batch(
         self,

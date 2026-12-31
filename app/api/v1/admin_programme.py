@@ -30,21 +30,25 @@ from app.core.security import (
 )
 from app.models import (
     AlertRecord,
+    AttendanceRecord,
     Cohort,
     Community,
     Facilitator,
     FacilitatorAssignment,
     Participant,
+    SessionRecord,
     TabletDevice,
 )
 from app.schemas.admin_programme import (
     AlertOut,
     AlertStatus,
     AssignmentOut,
+    AttendanceRowOut,
     CohortDetail,
     CohortListItem,
     CohortOut,
     CohortRef,
+    CohortSessionStats,
     CommunityDetail,
     CommunityListItem,
     CommunityOut,
@@ -55,6 +59,8 @@ from app.schemas.admin_programme import (
     ParticipantDetail,
     ParticipantOut,
     ProgrammeOverview,
+    SessionDetail,
+    SessionListItem,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin-programme"])
@@ -76,6 +82,37 @@ def _days_since(last_sync: datetime | None, now: datetime) -> int | None:
     if last_sync is None:
         return None
     return int((now - last_sync).total_seconds() // 86400)
+
+
+def _cohort_session_stats(
+    sessions: Sequence[SessionRecord], enrolled_size: int
+) -> CohortSessionStats:
+    """Honest roll-up over the typed projection rows for one group.
+
+    attendance_rate_pct follows KPI-02 (registered / enrolled per
+    session); None when the enrolled size is unknown — never a fake
+    denominator over zero.
+    """
+    total = len(sessions)
+    completed = sum(
+        1 for s in sessions if s.completion_status == "COMPLETED"
+    )
+    dated = [s for s in sessions if s.session_date_local]
+    last = max(dated, key=lambda s: s.session_date_local, default=None)
+    registered = sum(s.attendees_registered_count or 0 for s in sessions)
+    guests = sum(s.attendees_guest_count or 0 for s in sessions)
+    rate: float | None = None
+    if enrolled_size > 0 and total > 0:
+        rate = round(100 * registered / (enrolled_size * total), 1)
+    return CohortSessionStats(
+        sessions_total=total,
+        sessions_completed=completed,
+        last_session_date_local=last.session_date_local if last else None,
+        last_session_module_id=last.module_id if last else None,
+        registered_total=registered,
+        guests_total=guests,
+        attendance_rate_pct=rate,
+    )
 
 
 def _sync_band(last_sync: datetime | None, now: datetime) -> str:
@@ -550,6 +587,16 @@ async def get_cohort(
 
     community_code = community.community_code if community else None
     community_name = community.display_name if community else None
+
+    # Session roll-up from the typed delivery projection.
+    cohort_sessions = (
+        await session.scalars(
+            select(SessionRecord).where(
+                SessionRecord.group_cohort_id == cohort.group_code
+            )
+        )
+    ).all()
+
     return CohortDetail(
         cohort=CohortOut(
             group_code=cohort.group_code,
@@ -591,6 +638,7 @@ async def get_cohort(
             )
             for d in device_rows
         ],
+        sessions=_cohort_session_stats(cohort_sessions, cohort.roster_size),
     )
 
 
@@ -644,6 +692,171 @@ async def get_device(
         )
     device, code, name = row
     return _device_out(device, now, code, name)
+
+
+# -------------------------------------------------------------- sessions ----
+
+
+@router.get(
+    "/sessions",
+    response_model=list[SessionListItem],
+    summary=(
+        "Synced sessions from the typed projections "
+        "(?group_code= &facilitator_code= &tablet_device_id= &completion_status= "
+        "&date_from= &date_to= &limit= &offset=, newest first)"
+    ),
+)
+async def list_sessions(
+    group_code: str | None = None,
+    facilitator_code: str | None = None,
+    tablet_device_id: str | None = None,
+    completion_status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin,
+) -> list[SessionListItem]:
+    """Delivery history across the fleet, newest first.
+
+    `date_from`/`date_to` filter on session_date_local (YYYY-MM-DD,
+    inclusive, lexicographic on the ISO date string). `present_count` is
+    the register roll-call truth: attendance projection rows marked
+    present for that session.
+    """
+    present_counts = (
+        select(
+            AttendanceRecord.session_uuid,
+            func.count().label("present_count"),
+        )
+        .where(AttendanceRecord.present.is_(True))
+        .group_by(AttendanceRecord.session_uuid)
+    ).subquery()
+
+    stmt = select(SessionRecord, func.coalesce(present_counts.c.present_count, 0))
+    stmt = stmt.outerjoin(
+        present_counts, present_counts.c.session_uuid == SessionRecord.session_uuid
+    )
+    if group_code is not None:
+        stmt = stmt.where(SessionRecord.group_cohort_id == group_code)
+    if facilitator_code is not None:
+        stmt = stmt.where(SessionRecord.facilitator_code == facilitator_code)
+    if tablet_device_id is not None:
+        stmt = stmt.where(SessionRecord.tablet_device_id == tablet_device_id)
+    if completion_status is not None:
+        stmt = stmt.where(SessionRecord.completion_status == completion_status)
+    if date_from is not None:
+        stmt = stmt.where(SessionRecord.session_date_local >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(SessionRecord.session_date_local <= date_to)
+    stmt = (
+        stmt.order_by(
+            SessionRecord.session_date_local.desc(),
+            SessionRecord.started_at_local.desc(),
+            SessionRecord.session_uuid,
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await session.execute(stmt)).all()
+
+    def _item(record: SessionRecord, present: int) -> SessionListItem:
+        return SessionListItem(
+            session_uuid=record.session_uuid,
+            tablet_device_id=record.tablet_device_id,
+            device_profile=record.device_profile,
+            delivery_mode=record.delivery_mode,
+            audience_track=record.audience_track,
+            module_id=record.module_id,
+            facilitator_code=record.facilitator_code,
+            group_cohort_id=record.group_cohort_id,
+            session_date_local=record.session_date_local,
+            started_at_local=record.started_at_local,
+            ended_at_local=record.ended_at_local,
+            completion_status=record.completion_status,
+            attendees_registered_count=record.attendees_registered_count,
+            attendees_guest_count=record.attendees_guest_count,
+            active_duration_sec=record.active_duration_sec,
+            quiz_score_pct=record.quiz_score_pct,
+            present_count=present,
+        )
+
+    return [_item(record, int(present)) for record, present in rows]
+
+
+@router.get(
+    "/sessions/{session_uuid}",
+    response_model=SessionDetail,
+    summary="One synced session with its register roll-call rows",
+)
+async def get_session_record(
+    session_uuid: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin,
+) -> SessionDetail:
+    record = await session.get(SessionRecord, session_uuid)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session {session_uuid!r} not found",
+        )
+    present = (
+        await session.scalar(
+            select(func.count())
+            .select_from(AttendanceRecord)
+            .where(
+                AttendanceRecord.session_uuid == session_uuid,
+                AttendanceRecord.present.is_(True),
+            )
+        )
+        or 0
+    )
+    attendance_rows = (
+        await session.scalars(
+            select(AttendanceRecord)
+            .where(AttendanceRecord.session_uuid == session_uuid)
+            .order_by(AttendanceRecord.participant_code)
+        )
+    ).all()
+    attendance = [
+        AttendanceRowOut(
+            attendance_uuid=a.attendance_uuid,
+            session_uuid=a.session_uuid,
+            group_cohort_id=a.group_cohort_id,
+            participant_code=a.participant_code,
+            display_label=a.display_label,
+            present=a.present,
+            pin_display=a.pin_display,
+            ivr_linked=a.ivr_linked,
+            ivr_mobile_masked=a.ivr_mobile_masked,
+            ivr_link_consent=a.ivr_link_consent,
+            recorded_at_local=a.recorded_at_local,
+        )
+        for a in attendance_rows
+    ]
+    return SessionDetail(
+        session=SessionListItem(
+            session_uuid=record.session_uuid,
+            tablet_device_id=record.tablet_device_id,
+            device_profile=record.device_profile,
+            delivery_mode=record.delivery_mode,
+            audience_track=record.audience_track,
+            module_id=record.module_id,
+            facilitator_code=record.facilitator_code,
+            group_cohort_id=record.group_cohort_id,
+            session_date_local=record.session_date_local,
+            started_at_local=record.started_at_local,
+            ended_at_local=record.ended_at_local,
+            completion_status=record.completion_status,
+            attendees_registered_count=record.attendees_registered_count,
+            attendees_guest_count=record.attendees_guest_count,
+            active_duration_sec=record.active_duration_sec,
+            quiz_score_pct=record.quiz_score_pct,
+            present_count=present,
+        ),
+        attendance=attendance,
+    )
 
 
 # ------------------------------------------------------------- participants ----

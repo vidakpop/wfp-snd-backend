@@ -15,6 +15,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -430,6 +431,86 @@ class SyncBatchRecord(Base):
     rows_rejected: Mapped[int] = mapped_column(Integer, default=0)
     payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     http_status: Mapped[str] = mapped_column(Integer, default=200)
+
+
+class SessionRecord(Base):
+    """Typed projection of the tablet `sessions` wire rows (Phase 1B).
+
+    synced_entities keeps every row verbatim; this is the normalised view
+    the admin console reads (group page, facilitator record, analytics).
+    Keyed by the wire entity_uuid (= session_uuid); single-writer latest
+    snapshot wins, exactly like synced_entities. Columns mirror the
+    tablet schema; unknown/absent fields project to NULL — the projection
+    is tolerant, the ingest is the validator.
+    """
+
+    __tablename__ = "session_records"
+
+    session_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tablet_device_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    device_profile: Mapped[str | None] = mapped_column(String(32))
+    delivery_mode: Mapped[str | None] = mapped_column(String(32))
+    audience_track: Mapped[str | None] = mapped_column(String(16), index=True)
+    module_id: Mapped[str | None] = mapped_column(String(64))
+    content_version: Mapped[str | None] = mapped_column(String(64))
+    facilitator_code: Mapped[str | None] = mapped_column(String(32), index=True)
+    group_cohort_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    participant_user_id: Mapped[int | None] = mapped_column(Integer)
+    attendees_registered_count: Mapped[int | None] = mapped_column(Integer)
+    attendees_guest_count: Mapped[int | None] = mapped_column(Integer)
+    session_date_local: Mapped[str | None] = mapped_column(String(16))
+    started_at_local: Mapped[str | None] = mapped_column(String(40))
+    ended_at_local: Mapped[str | None] = mapped_column(String(40))
+    active_duration_sec: Mapped[int | None] = mapped_column(Integer)
+    paused_duration_sec: Mapped[int | None] = mapped_column(Integer)
+    start_monotonic_ms: Mapped[int | None] = mapped_column(BigInteger)
+    boot_sequence_id: Mapped[int | None] = mapped_column(Integer)
+    completion_status: Mapped[str | None] = mapped_column(String(16), index=True)
+    recap_video_completed: Mapped[bool | None] = mapped_column(Boolean)
+    support_requested: Mapped[bool | None] = mapped_column(Boolean)
+    quiz_score_pct: Mapped[float | None] = mapped_column(Float)
+    # Ingest reconciliation metadata (mirrors synced_entities).
+    clock_trust_status: Mapped[str | None] = mapped_column(String(32))
+    server_verified_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    projected_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+
+class AttendanceRecord(Base):
+    """Typed projection of the tablet `attendance_records` wire rows.
+
+    One row per (session, participant) — the register roll-call truth the
+    group page and participant history read. `present` is the register
+    checkbox; IVR linkage carries only the masked mobile + consent flag
+    (the raw local digits are stripped on the tablet before sync).
+    """
+
+    __tablename__ = "attendance_records"
+
+    attendance_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_uuid: Mapped[str] = mapped_column(String(64), index=True)
+    tablet_device_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    group_cohort_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    participant_code: Mapped[str | None] = mapped_column(String(48), index=True)
+    display_label: Mapped[str | None] = mapped_column(String(120))
+    present: Mapped[bool | None] = mapped_column(Boolean)
+    pin_display: Mapped[str | None] = mapped_column(String(12))
+    ivr_linked: Mapped[bool | None] = mapped_column(Boolean)
+    ivr_mobile_masked: Mapped[str | None] = mapped_column(String(32))
+    ivr_link_consent: Mapped[bool | None] = mapped_column(Boolean)
+    recorded_at_local: Mapped[str | None] = mapped_column(String(40))
+    monotonic_ms: Mapped[int | None] = mapped_column(BigInteger)
+    boot_sequence_id: Mapped[int | None] = mapped_column(Integer)
+    clock_trust_status: Mapped[str | None] = mapped_column(String(32))
+    server_verified_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    projected_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
 
 
 class AuditLog(Base):
