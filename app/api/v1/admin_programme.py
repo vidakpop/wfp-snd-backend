@@ -913,6 +913,11 @@ async def get_session_record(
 async def list_participants(
     cohort_code: str | None = None,
     active: bool | None = None,
+    q: str | None = Query(
+        default=None,
+        max_length=120,
+        description="Case-insensitive search over the participant code AND the roster name",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
@@ -925,6 +930,14 @@ async def list_participants(
         stmt = stmt.where(Cohort.group_code == cohort_code)
     if active is not None:
         stmt = stmt.where(Participant.active == active)
+    if q:
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Participant.participant_code.ilike(needle),
+                Participant.display_name.ilike(needle),
+            )
+        )
     stmt = (
         stmt.order_by(Participant.participant_code).limit(limit).offset(offset)
     )

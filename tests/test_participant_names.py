@@ -156,6 +156,55 @@ async def test_create_patch_and_read_carry_name(
 
 
 @pytest.mark.asyncio
+async def test_participant_search_matches_code_and_name(
+    client, roster_with_group
+) -> None:
+    """GET /admin/participants?q= searches the CODE and the roster NAME."""
+    await client.post(
+        "/api/v1/admin/participants",
+        headers=ADMIN,
+        json={
+            "participant_code": "GRP-NAM-01-P01",
+            "group_code": GROUP_CODE,
+            "display_name": "Nalamon Lenguroi",
+            "status": "active",
+        },
+    )
+
+    by_name = await client.get(
+        "/api/v1/admin/participants",
+        params={"q": "lenguroi"},
+        headers=ADMIN,
+    )
+    assert by_name.status_code == 200
+    codes = [p["participant_code"] for p in by_name.json()]
+    assert codes == ["GRP-NAM-01-P01"]
+
+    by_partial_name = await client.get(
+        "/api/v1/admin/participants",
+        params={"q": "nalamon"},
+        headers=ADMIN,
+    )
+    assert [p["participant_code"] for p in by_partial_name.json()] == [
+        "GRP-NAM-01-P01"
+    ]
+
+    by_code = await client.get(
+        "/api/v1/admin/participants",
+        params={"q": "NAM-01-P01"},
+        headers=ADMIN,
+    )
+    assert [p["participant_code"] for p in by_code.json()] == ["GRP-NAM-01-P01"]
+
+    no_match = await client.get(
+        "/api/v1/admin/participants",
+        params={"q": "zebra"},
+        headers=ADMIN,
+    )
+    assert no_match.json() == []
+
+
+@pytest.mark.asyncio
 async def test_manifest_carries_roll_call_name_exports_stay_codes_only(
     client, roster_with_group
 ) -> None:
