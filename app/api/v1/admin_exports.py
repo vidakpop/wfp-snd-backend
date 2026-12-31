@@ -15,7 +15,7 @@ order), so admin_exports precedes admin_programme in api/v1/__init__.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
@@ -31,6 +31,7 @@ from app.services.excel_exports import (
     build_communities_export,
     build_devices_export,
     build_facilitators_export,
+    build_group_roster_export,
     build_participants_export,
 )
 
@@ -103,6 +104,28 @@ async def export_facilitators(
     content = await build_facilitators_export(session)
     await _audit_export(session, principal, "facilitators")
     return _xlsx_response(content, "facilitators")
+
+
+@router.get(
+    "/cohorts/{group_code}/roster.xlsx",
+    summary=(
+        "Call-out roster for one group — the one RESTRICTED name-bearing"
+        " export (master roster, PRV-02); audited on download"
+    ),
+)
+async def export_group_roster(
+    group_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> Response:
+    content = await build_group_roster_export(session, group_code)
+    if content is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"cohort {group_code!r} not found",
+        )
+    await _audit_export(session, principal, f"cohort-roster-{group_code}")
+    return _xlsx_response(content, f"roster-{group_code}")
 
 
 @router.get(
