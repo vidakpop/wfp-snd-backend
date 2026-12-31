@@ -39,6 +39,9 @@ class RosterGroup(BaseModel):
     group_code: str = Field(..., examples=["GRP-SMBC-MIL-01"])
     audience: str = Field(..., examples=["MIL"])  # MIL | HUSBAND | PBW
     display_name: str = Field(..., examples=["Group 01"])
+    # Archived groups still sync (historical sessions stay readable) but the
+    # device register/change-group pickers hide them (Phase 1A A05).
+    active: bool = True
 
 
 class RosterParticipant(BaseModel):
