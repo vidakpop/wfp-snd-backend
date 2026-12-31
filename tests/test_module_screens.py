@@ -1,4 +1,4 @@
-"""Module screens — the session-flow screen map with live coverage.
+"""Module screens, the session-flow screen map with live coverage.
 
 The registry is seeded from the approved manifest structure (47 blocks
 across the six MIL modules); coverage is computed against
@@ -61,7 +61,7 @@ async def test_screen_map_lists_blocks_in_order(
 async def test_seed_matches_the_approved_structure(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Every manifest block exists with the right order and type —
+    """Every manifest block exists with the right order and type -
     content governance means the registry can never drift from the
     approved structure unnoticed."""
     await _seed(session_maker)
@@ -158,7 +158,7 @@ async def test_transcript_child_fills_with_its_own_key(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
     """LMS-style linkage: the transcript is a CHILD of the video slot
-    with its own canonical key (transcript_<block>) — uploading it
+    with its own canonical key (transcript_<block>), uploading it
     fills the child, not the parent video."""
     await _seed(session_maker)
     upsert = await client.post(

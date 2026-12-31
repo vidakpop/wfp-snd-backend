@@ -1,7 +1,7 @@
 """facilitators.staff_reference + participants.internal_reference
 
 Additive-only: bulk import contracts reference these code columns
-(no PII — codes only). Nothing existing is touched.
+(no PII, codes only). Nothing existing is touched.
 
 Revision ID: 0005
 Revises: 0004

@@ -1,4 +1,4 @@
-"""Demo reset — wipe programme data and reseed the canonical universe.
+"""Demo reset, wipe programme data and reseed the canonical universe.
 
 Truncates the delivery tables and re-runs seed_programme, keeping the
 authored content (modules, module_* assets/screens/games, languages),

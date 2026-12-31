@@ -5,7 +5,7 @@ ASSET_STORAGE_DIR is pointed at tmp_path by monkeypatching
 admin_content.get_settings (the endpoints read settings at request time),
 so nothing ever lands in the repo's var/. The stored path is deterministic
 (asset_key + language + a whitelisted extension), sha256/size are computed
-while streaming, and content-type drives asset_type derivation — the fake
+while streaming, and content-type drives asset_type derivation, the fake
 MP3 payload is deliberately past the 1 MiB streaming chunk so the chunked
 write path is exercised, and the PNG is a real decoded 1x1 image.
 """
@@ -90,7 +90,7 @@ def _me_headers() -> dict[str, str]:
 def _patch_storage(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **overrides: int
 ) -> Path:
-    """Point asset storage at a tmp dir — never the repo's var/."""
+    """Point asset storage at a tmp dir, never the repo's var/."""
     storage = tmp_path / "assets"
     settings = Settings(asset_storage_dir=str(storage), **overrides)
     monkeypatch.setattr(admin_content, "get_settings", lambda: settings)
@@ -221,7 +221,7 @@ async def test_upload_png_registers_row_and_writes_file(
 
     # Nothing leaked into the repo working tree: the test writes only to its
     # tmp_path storage. A dev server may legitimately hold var/assets from
-    # real uploads, so scope the check to THIS test's file — never assert
+    # real uploads, so scope the check to THIS test's file, never assert
     # global directory absence the test does not own.
     assert not (Path("var") / "assets" / "MIL01" / "welcome_image__samburu.png").exists()
 
@@ -402,7 +402,7 @@ async def test_upload_rejections(
     assert r.json()["asset_type"] == "image"
     assert r.json()["file_uri"].endswith("poster_image__samburu.bin")
 
-    # A dotless filename stores no extension — the basename never
+    # A dotless filename stores no extension, the basename never
     # masquerades as one.
     r = await _upload(
         client,
@@ -427,7 +427,7 @@ async def test_upload_over_size_limit_413_and_partial_deleted(
     assert r.status_code == 413, r.text
     assert "exceeds" in r.json()["detail"]
 
-    # The partial file was discarded — no files anywhere under storage.
+    # The partial file was discarded, no files anywhere under storage.
     assert not any(p.is_file() for p in storage.rglob("*"))
 
     # No row, no audit; the module is still asset-free.

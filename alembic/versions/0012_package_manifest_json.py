@@ -1,7 +1,7 @@
 """Content packages carry their published manifest snapshot.
 
 The tablet-facing GET /api/v1/packages/latest serves the manifest that was
-frozen at publish time — never recomputed from live module state — so a
+frozen at publish time, never recomputed from live module state, so a
 published package is an immutable, rollback-able snapshot (A09).
 
 Revision ID: 0012

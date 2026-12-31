@@ -1,4 +1,4 @@
-"""Excel export engine — real workbooks from the live database.
+"""Excel export engine, real workbooks from the live database.
 
 Two formats (admin brief §12):
 - Simplified 2-Tab WFP Participant Metrics workbook (Diana & Dipanshi):
@@ -6,10 +6,10 @@ Two formats (admin brief §12):
 - Full multi-tab M&E workbook: every roster/fleet/alert table with an
   as-of header.
 
-Privacy (§04/KDPA): participants appear as opaque codes only — never
+Privacy (§04/KDPA): participants appear as opaque codes only, never
 names or phone numbers; IVR linkage is consent status only. Learning-
 activity columns (module access, quiz scores, time spent) arrive with
-the analytics release — the summary tab states this once instead of
+the analytics release, the summary tab states this once instead of
 fabricating empty metric columns.
 """
 from __future__ import annotations
@@ -105,13 +105,13 @@ def build_wfp_simplified(
     ws = _sheet(wb, "Monthly summary")
     _title(
         ws,
-        "WFP SND — monthly summary",
+        "WFP SND, monthly summary",
         "Learning-activity metrics arrive with the analytics release.",
     )
     _write_table(ws, ["Metric", "Value"], [[k, v] for k, v in summary.items()])
 
     ws = _sheet(wb, "Participant log")
-    _title(ws, "Coded participant log", "Codes only — no names or phone numbers.")
+    _title(ws, "Coded participant log", "Codes only, no names or phone numbers.")
     _write_table(
         ws,
         [
@@ -140,7 +140,7 @@ def build_me_comprehensive(
     alerts: list[list[object]],
     alert_events: list[list[object]],
 ) -> bytes:
-    """Full multi-tab M&E workbook — every operational table."""
+    """Full multi-tab M&E workbook, every operational table."""
     wb = Workbook()
     wb.remove(wb.active)
 
@@ -172,7 +172,7 @@ def build_me_comprehensive(
     )
 
     ws = _sheet(wb, "Participants")
-    _title(ws, "Coded participants", "Codes only — no names or phone numbers.")
+    _title(ws, "Coded participants", "Codes only, no names or phone numbers.")
     _write_table(
         ws,
         [
@@ -248,9 +248,9 @@ async def gather_wfp_simplified_data(session: AsyncSession) -> tuple[dict, list]
         rows.append(
             [
                 p.participant_code,
-                cohort.group_code if cohort else "—",
-                community.community_code if community else "—",
-                cohort.audience if cohort else "—",
+                cohort.group_code if cohort else "-",
+                community.community_code if community else "-",
+                cohort.audience if cohort else "-",
                 p.preferred_language,
                 "active" if p.active else "inactive",
                 "yes" if p.ivr_opt_in else "no",
@@ -288,9 +288,9 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
         [
             c.community_code,
             c.display_name,
-            c.county or "—",
-            c.subcounty or "—",
-            c.ward or "—",
+            c.county or "-",
+            c.subcounty or "-",
+            c.ward or "-",
             c.default_language,
             "yes" if c.active else "archived",
             c.created_at_utc.strftime("%Y-%m-%d"),
@@ -305,8 +305,8 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
             c.cohort_name,
             c.roster_size,
             "yes" if c.active else "no",
-            c.start_date or "—",
-            ", ".join(assignments.get(c.group_code, [])) or "—",
+            c.start_date or "-",
+            ", ".join(assignments.get(c.group_code, [])) or "-",
         ]
         for c in sorted(cohorts, key=lambda x: x.group_code)
     ]
@@ -320,9 +320,9 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
                 f.display_name,
                 f.status,
                 f.languages,
-                community.community_code if community else "—",
-                f.device_id or "—",
-                ", ".join(fac_cohorts.get(f.facilitator_code, [])) or "—",
+                community.community_code if community else "-",
+                f.device_id or "-",
+                ", ".join(fac_cohorts.get(f.facilitator_code, [])) or "-",
             ]
         )
     part_rows = []
@@ -332,9 +332,9 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
         part_rows.append(
             [
                 p.participant_code,
-                cohort.group_code if cohort else "—",
-                community.community_code if community else "—",
-                cohort.audience if cohort else "—",
+                cohort.group_code if cohort else "-",
+                community.community_code if community else "-",
+                cohort.audience if cohort else "-",
                 p.preferred_language,
                 "yes" if p.active else "no",
                 "yes" if p.ivr_opt_in else "no",
@@ -345,13 +345,13 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
         [
             d.tablet_device_id,
             d.device_profile,
-            community_by_id[d.community_id].community_code if d.community_id else "—",
-            d.group_cohort_id or "—",
+            community_by_id[d.community_id].community_code if d.community_id else "-",
+            d.group_cohort_id or "-",
             "yes" if d.revoked else "no",
             d.last_sync_at_utc.strftime("%Y-%m-%d %H:%M") if d.last_sync_at_utc else "never",
-            d.battery_pct if d.battery_pct is not None else "—",
-            d.storage_free_gb if d.storage_free_gb is not None else "—",
-            d.last_queue_rows if d.last_queue_rows is not None else "—",
+            d.battery_pct if d.battery_pct is not None else "-",
+            d.storage_free_gb if d.storage_free_gb is not None else "-",
+            d.last_queue_rows if d.last_queue_rows is not None else "-",
         ]
         for d in sorted(devices, key=lambda x: x.tablet_device_id)
     ]
@@ -362,11 +362,11 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
             a.alert_type,
             a.title,
             a.status,
-            a.owner or "—",
+            a.owner or "-",
             a.occurrences,
             a.first_occurred_at_utc.strftime("%Y-%m-%d %H:%M"),
             a.latest_occurred_at_utc.strftime("%Y-%m-%d %H:%M"),
-            a.resolution_note or "—",
+            a.resolution_note or "-",
         ]
         for a in sorted(alerts, key=lambda x: x.alert_code)
     ]
@@ -375,7 +375,7 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
             a.alert_code,
             e.action,
             e.actor_email,
-            e.note or "—",
+            e.note or "-",
             e.created_at_utc.strftime("%Y-%m-%d %H:%M"),
         ]
         for a, e in events
@@ -395,7 +395,7 @@ async def gather_me_comprehensive_data(session: AsyncSession) -> dict[str, list]
 # ------------------------------------------------------ per-entity exports --
 # One-sheet workbooks for the admin portal's per-entity export buttons.
 # Same engine and privacy invariants as the reports above: participants
-# are opaque codes only — msisdn_hash, names and phone numbers never
+# are opaque codes only, msisdn_hash, names and phone numbers never
 # appear in any column.
 
 
@@ -414,7 +414,7 @@ def build_entity_workbook(
     _title(ws, title, note)
     _write_table(ws, headers, rows)
     # Autofilter spans header row 2 through the last data row (or row 2
-    # itself when the table is empty — an honest empty export).
+    # itself when the table is empty, an honest empty export).
     last_row = max(len(rows) + 2, 2)
     ws.auto_filter.ref = f"A2:{get_column_letter(len(headers))}{last_row}"
     buffer = io.BytesIO()
@@ -448,9 +448,9 @@ async def build_communities_export(session: AsyncSession) -> bytes:
         [
             c.community_code,
             c.display_name,
-            c.county or "—",
-            c.subcounty or "—",
-            c.ward or "—",
+            c.county or "-",
+            c.subcounty or "-",
+            c.ward or "-",
             c.default_language,
             "yes" if c.active else "archived",
             cohort_counts.get(c.id, 0),
@@ -491,7 +491,7 @@ async def build_participants_export(session: AsyncSession) -> bytes:
     return build_entity_workbook(
         sheet_title="Participants",
         title="Coded participants",
-        note="Codes only — no names or phone numbers (§04).",
+        note="Codes only, no names or phone numbers (§04).",
         headers=[
             "Participant code",
             "Cohort",
@@ -506,7 +506,7 @@ async def build_participants_export(session: AsyncSession) -> bytes:
             [
                 p.participant_code,
                 cohort.group_code,
-                community.community_code if community else "—",
+                community.community_code if community else "-",
                 cohort.audience,
                 p.preferred_language,
                 "active" if p.active else "inactive",
@@ -572,9 +572,9 @@ async def build_facilitators_export(session: AsyncSession) -> bytes:
                 f.display_name,
                 f.status,
                 f.languages,
-                community.community_code if community else "—",
-                ", ".join(current_cohorts.get(f.facilitator_code, [])) or "—",
-                f.device_id or "—",
+                community.community_code if community else "-",
+                ", ".join(current_cohorts.get(f.facilitator_code, [])) or "-",
+                f.device_id or "-",
                 f.created_at_utc.strftime("%Y-%m-%d"),
             ]
             for f, community in rows
@@ -585,7 +585,7 @@ async def build_facilitators_export(session: AsyncSession) -> bytes:
 async def build_group_roster_export(
     session: AsyncSession, group_code: str
 ) -> bytes | None:
-    """The call-out roster for ONE group — the single name-bearing export.
+    """The call-out roster for ONE group, the single name-bearing export.
 
     PRV-02 makes the master roster the only sanctioned home for names; the
     printed call-out sheet is the operational artifact facilitators read
@@ -628,12 +628,12 @@ async def build_group_roster_export(
     return build_entity_workbook(
         sheet_title="Call-out roster",
         title=(
-            f"Call-out roster — {cohort.cohort_name} ({cohort.group_code})"
-            f" · {community.display_name if community else '—'}"
+            f"Call-out roster, {cohort.cohort_name} ({cohort.group_code})"
+            f" · {community.display_name if community else '-'}"
             f" · Facilitator: {', '.join(current_facilitators) or 'unassigned'}"
         ),
         note=(
-            "RESTRICTED — contains participant names (master roster, PRV-02)."
+            "RESTRICTED, contains participant names (master roster, PRV-02)."
             " Print for roll call; do not leave the sheet unattended in the"
             " field."
         ),
@@ -651,8 +651,8 @@ async def build_group_roster_export(
             [
                 n,
                 p.participant_code,
-                p.display_name or "—",
-                p.pin_display or "—",
+                p.display_name or "-",
+                p.pin_display or "-",
                 p.preferred_language,
                 "yes" if p.ivr_opt_in else "no",
                 "",
@@ -693,13 +693,13 @@ async def build_cohorts_export(session: AsyncSession) -> bytes:
                 c.group_code,
                 c.cohort_name,
                 c.audience,
-                community.community_code if community else "—",
+                community.community_code if community else "-",
                 c.roster_size,
-                c.start_date or "—",
-                ", ".join(assignments.get(c.group_code, [])) or "—",
+                c.start_date or "-",
+                ", ".join(assignments.get(c.group_code, [])) or "-",
                 "yes" if c.active else "no",
-                c.target_module or "—",
-                c.meeting_schedule or "—",
+                c.target_module or "-",
+                c.meeting_schedule or "-",
             ]
             for c, community in rows
         ],
@@ -739,12 +739,12 @@ async def build_devices_export(session: AsyncSession) -> bytes:
             [
                 d.tablet_device_id,
                 d.device_profile,
-                d.asset_tag or "—",
-                community.community_code if community else "—",
-                d.group_cohort_id or "—",
-                d.custodian_code or "—",
-                d.apk_version or "—",
-                d.roster_version or "—",
+                d.asset_tag or "-",
+                community.community_code if community else "-",
+                d.group_cohort_id or "-",
+                d.custodian_code or "-",
+                d.apk_version or "-",
+                d.roster_version or "-",
                 "yes" if d.revoked else "no",
                 d.last_sync_at_utc.strftime("%Y-%m-%d %H:%M")
                 if d.last_sync_at_utc
@@ -752,9 +752,9 @@ async def build_devices_export(session: AsyncSession) -> bytes:
                 d.last_seen_at_utc.strftime("%Y-%m-%d %H:%M")
                 if d.last_seen_at_utc
                 else "never",
-                d.battery_pct if d.battery_pct is not None else "—",
-                d.storage_free_gb if d.storage_free_gb is not None else "—",
-                d.last_queue_rows if d.last_queue_rows is not None else "—",
+                d.battery_pct if d.battery_pct is not None else "-",
+                d.storage_free_gb if d.storage_free_gb is not None else "-",
+                d.last_queue_rows if d.last_queue_rows is not None else "-",
                 d.provisioned_at_utc.strftime("%Y-%m-%d"),
             ]
             for d, community in rows

@@ -4,7 +4,7 @@ Governance invariants baked into the request shapes:
 - audience_track / status / asset_type / language are closed Literals,
   so an invalid value never reaches the DB (honest 422, never a silent
   default).
-- sha256 must be a 64-char lowercase hex digest — asset files are
+- sha256 must be a 64-char lowercase hex digest, asset files are
   always integrity-pinned; file_uri must point at an already-uploaded
   file (the registry never fabricates media).
 """
@@ -101,7 +101,7 @@ class SlotCoverage(BaseModel):
 class ScreenSlotOut(BaseModel):
     """One slot a screen block consumes, in authoring order. game_ref
     slots are filled by deck authoring (not uploads). Media slots
-    carry their LMS-style attachments as ordered children — a transcript
+    carry their LMS-style attachments as ordered children, a transcript
     (and for video, WebVTT captions) bound to that exact media file,
     not free-floating."""
 
@@ -128,7 +128,7 @@ class ScreenOut(BaseModel):
 
 class LanguageAssetCount(BaseModel):
     """Catalogue row: the governed language plus its live asset coverage.
-    The first two fields kept their names from the asset-derived version —
+    The first two fields kept their names from the asset-derived version -
     the portal reads them; the rest is the governance the catalogue adds."""
     language: str
     asset_count: int
@@ -181,7 +181,7 @@ class AssetUpsertRequest(BaseModel):
     asset_type: AssetType
     language: AssetLanguage
     file_uri: str = Field(min_length=1)
-    # 64-char lowercase hex digest — integrity-pinned, no exceptions.
+    # 64-char lowercase hex digest, integrity-pinned, no exceptions.
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     duration_sec: int | None = Field(default=None, ge=0)
     size_bytes: int = Field(ge=0)

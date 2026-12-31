@@ -1,4 +1,4 @@
-"""Typed delivery projections — ingest → session_records/attendance_records
+"""Typed delivery projections, ingest → session_records/attendance_records
 → admin session reads. Full wire-shaped payloads through the real ingest
 path (gzip + device auth), then the admin read side.
 """
@@ -176,7 +176,7 @@ async def test_projection_latest_wins_never_regresses(
     client, device_headers, session_maker, delivered
 ) -> None:
     """A NEWER session snapshot updates the projection (module chosen later,
-    completion); a STRICTLY OLDER snapshot is skipped — the projection
+    completion); a STRICTLY OLDER snapshot is skipped, the projection
     can never regress to an earlier state."""
     newer = _batch(
         [
@@ -295,7 +295,7 @@ async def test_cohort_detail_carries_session_stats(
         )
         s.add(cohort)
         await s.flush()
-        # The attendance denominator is the ACTIVE roster — seed the six
+        # The attendance denominator is the ACTIVE roster, seed the six
         # rows the register roll-call would have been taken against.
         for n in range(1, 7):
             s.add(

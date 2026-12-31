@@ -48,7 +48,7 @@ class AdminUser(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32))  # ADMIN | ME_READONLY
-    # MFA (TOTP) — required per admin brief §14 before production use.
+    # MFA (TOTP), required per admin brief §14 before production use.
     mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     mfa_enrolled_at_utc: Mapped[datetime | None] = mapped_column(
@@ -65,7 +65,7 @@ class AdminUser(Base):
 
 
 class Community(Base):
-    """Admin brief §03 — stable community_id independent of readable names."""
+    """Admin brief §03, stable community_id independent of readable names."""
 
     __tablename__ = "communities"
 
@@ -121,7 +121,7 @@ class Facilitator(Base):
 
 
 class FacilitatorAssignment(Base):
-    """Assignment history — replacement/transfer preserved (§03)."""
+    """Assignment history, replacement/transfer preserved (§03)."""
 
     __tablename__ = "facilitator_assignments"
 
@@ -135,10 +135,10 @@ class FacilitatorAssignment(Base):
 
 
 class Participant(Base):
-    """Coded participants — opaque codes on the tablet; the RESTRICTED
+    """Coded participants, opaque codes on the tablet; the RESTRICTED
     master-roster name lives server-side only (PRV-02: names never sync
     to devices, never enter the WFP/M&E exports, never appear in audit
-    details — the roster manifest keeps deriving display_label from the
+    details, the roster manifest keeps deriving display_label from the
     code)."""
 
     __tablename__ = "participants"
@@ -146,7 +146,7 @@ class Participant(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     participant_code: Mapped[str] = mapped_column(String(48), unique=True, index=True)
     cohort_id: Mapped[str] = mapped_column(String(36), ForeignKey("cohorts.id"))
-    # Master-roster field (admin §04/PRV-02): nullable — coded-only rows
+    # Master-roster field (admin §04/PRV-02): nullable, coded-only rows
     # stay valid; the call-out roster export is the only name-bearing
     # artifact and is flagged for WFP/SND sign-off.
     display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -242,7 +242,7 @@ class ContentPackage(Base):
     package_version: Mapped[str] = mapped_column(String(64), primary_key=True)
     audience_track: Mapped[str] = mapped_column(String(16))  # MIL | HUSBAND | PBW
     manifest_sha256: Mapped[str] = mapped_column(String(64))
-    # Frozen canonical manifest snapshot (0012) — packages/latest serves
+    # Frozen canonical manifest snapshot (0012), packages/latest serves
     # exactly what was published, never a recomputation from live state.
     manifest_json: Mapped[str] = mapped_column(Text, default="{}")
     bundle_url: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -252,7 +252,7 @@ class ContentPackage(Base):
 
 
 class Module(Base):
-    """Curriculum module registry — admin-controlled, seeded from the approved
+    """Curriculum module registry, admin-controlled, seeded from the approved
     master curriculum spec (audience tracks MIL / HUSBAND / PBW). Publishable
     stays False until programme sign-off; MIL06 carries a hard clinical gate
     enforced in the API layer, never just in data."""
@@ -275,7 +275,7 @@ class Module(Base):
 
 class ModuleAsset(Base):
     """Uploaded media asset attached to a module, per language. file_uri must
-    reference an already-uploaded file — the registry never fabricates media."""
+    reference an already-uploaded file, the registry never fabricates media."""
 
     __tablename__ = "module_assets"
     __table_args__ = (UniqueConstraint("module_code", "asset_key", "language"),)
@@ -295,9 +295,9 @@ class ModuleAsset(Base):
 
 
 class ModuleGame(Base):
-    """Game activity mapped to a curriculum module — the admin-controlled
+    """Game activity mapped to a curriculum module, the admin-controlled
     one-to-one link between the session flow and the reusable game
-    templates G01–G05. The deck is authored here (cards with per-language
+    templates G01-G05. The deck is authored here (cards with per-language
     asset references); the tablet packager turns these rows into engine
     manifests. One game template per module slot (UNIQUE module+game)."""
 
@@ -321,7 +321,7 @@ class ModuleGame(Base):
 
 
 class ModuleScreen(Base):
-    """One block of a module's session flow — the tablet's screen
+    """One block of a module's session flow, the tablet's screen
     sequence, admin-visible. Slots declare what each block consumes
     (audio/video/game deck) with the canonical asset_key an upload
     should carry; coverage is computed live against module_assets.
@@ -347,7 +347,7 @@ class ModuleScreen(Base):
 
 
 class Language(Base):
-    """Governed narration-language catalogue — admin-controlled, seeded with
+    """Governed narration-language catalogue, admin-controlled, seeded with
     the programme's approved languages. Assets count against a language;
     the catalogue is the single source of which languages exist, not the
     asset table. A language is retired, not deleted, once assets reference
@@ -366,7 +366,7 @@ class Language(Base):
 
 
 class SupportContact(Base):
-    """Offline help directory entry — the official service numbers the
+    """Offline help directory entry, the official service numbers the
     tablet surfaces for help and referrals (CHP, clinic, safeguarding,
     SND office). These are institutional contacts, not participant PII:
     the phone is stored in full because the tablet's help affordance
@@ -423,7 +423,7 @@ class SyncBatchRecord(Base):
     transport_method: Mapped[str] = mapped_column(String(16))
     initiated_at_local: Mapped[str] = mapped_column(String(64))
     # BIGINT: the wall-clock fallback sends epoch-ms (13 digits) until the
-    # native SystemClock module lands — int32 overflows and 500s the batch.
+    # native SystemClock module lands, int32 overflows and 500s the batch.
     monotonic_ms: Mapped[int] = mapped_column(BigInteger)
     boot_sequence_id: Mapped[int] = mapped_column(Integer)
     app_version: Mapped[str] = mapped_column(String(32))
@@ -448,7 +448,7 @@ class SessionRecord(Base):
     the admin console reads (group page, facilitator record, analytics).
     Keyed by the wire entity_uuid (= session_uuid); single-writer latest
     snapshot wins, exactly like synced_entities. Columns mirror the
-    tablet schema; unknown/absent fields project to NULL — the projection
+    tablet schema; unknown/absent fields project to NULL, the projection
     is tolerant, the ingest is the validator.
     """
 
@@ -490,7 +490,7 @@ class SessionRecord(Base):
 class AttendanceRecord(Base):
     """Typed projection of the tablet `attendance_records` wire rows.
 
-    One row per (session, participant) — the register roll-call truth the
+    One row per (session, participant), the register roll-call truth the
     group page and participant history read. `present` is the register
     checkbox; IVR linkage carries only the masked mobile + consent flag
     (the raw local digits are stripped on the tablet before sync).
@@ -522,11 +522,11 @@ class AttendanceRecord(Base):
 
 
 class AuditLog(Base):
-    """Platform audit trail — one row per security-relevant admin action.
+    """Platform audit trail, one row per security-relevant admin action.
 
     Append-only: rows are written once and never updated or deleted; the
     /admin/audit reader and the M&E export are the only consumers. detail
-    carries structured context (counts, field names, reasons) — never
+    carries structured context (counts, field names, reasons), never
     credentials or participant PII (§04).
     """
 

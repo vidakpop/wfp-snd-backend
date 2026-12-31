@@ -5,7 +5,7 @@ art under a teal number badge today, the admin-uploaded cover once one
 exists. This registers that card as a first-class screen per module so:
 
 - the admin's "Session screens" section answers "which screen does this
-  upload map to" for the card (block_id 'card', order 0 — it renders
+  upload map to" for the card (block_id 'card', order 0, it renders
   before every session block);
 - staff upload the cover against the canonical key 'module_cover' and
   the module's title audio (the guide voice the tablet plays on the

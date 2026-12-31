@@ -1,4 +1,4 @@
-"""Excel report exports — real workbooks from the live database.
+"""Excel report exports, real workbooks from the live database.
 
 Both admin roles may download (WFP receives reviewed aggregates;
 ME_READONLY is the research/monitoring read role). The workbooks are
@@ -67,7 +67,7 @@ async def report_me_comprehensive(
     principal: Principal = _admin_read,
 ) -> Response:
     """Communities, cohorts, facilitators, participants, devices,
-    alerts and the alert audit trail — one sheet each."""
+    alerts and the alert audit trail, one sheet each."""
     data = await gather_me_comprehensive_data(session)
     content = build_me_comprehensive(
         communities=data["communities"],

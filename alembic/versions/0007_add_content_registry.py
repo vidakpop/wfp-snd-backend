@@ -2,7 +2,7 @@
 
 Additive-only: two new tables and the seed rows every environment must
 share. Module titles come from the approved master curriculum spec and
-live in one place — app/services/content_registry.MODULE_SEED_ROWS — so
+live in one place, app/services/content_registry.MODULE_SEED_ROWS, so
 the migration and the test harness can never drift apart. Every row
 seeds as status='draft', publishable=false; the MIL06 clinical gate is
 enforced in the API layer (app/api/v1/admin_content.py), not in data.
@@ -62,7 +62,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("module_code", "asset_key", "language"),
     )
 
-    # Approved registry seed (frozen titles) — same rows in every environment.
+    # Approved registry seed (frozen titles), same rows in every environment.
     now = datetime.now(UTC)
     modules_table = sa.table(
         "modules",

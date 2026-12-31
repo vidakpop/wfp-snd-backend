@@ -2,9 +2,9 @@
 
 Additive-only: one new table (module_games). The seed rows are the approved
 developer-brief v1.2 game mapping (M1 G01, M2 G03, M3 G04, M4 G02, M5 G04,
-M6 G02 + G05 across the six group modules for both facilitator audiences —
+M6 G02 + G05 across the six group modules for both facilitator audiences -
 PBW modules author their own activities later, so none seed there). Decks
-seed EMPTY (cards: []) — structure now, media + cards authored in the admin.
+seed EMPTY (cards: []), structure now, media + cards authored in the admin.
 Every seeded row is active=True; the tablet packager only ships decks whose
 module is published.
 
@@ -78,7 +78,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_module_games_module_code", "module_games", ["module_code"])
 
-    # Approved mapping seed — same rows in every environment (see 0007's
+    # Approved mapping seed, same rows in every environment (see 0007's
     # module seed for the pattern; the bulk-insert columns mirror the real
     # timezone-aware types, which asyncpg requires for timestamptz).
     now = datetime.now(UTC)

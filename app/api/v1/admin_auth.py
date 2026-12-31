@@ -1,5 +1,5 @@
 """Admin staff authentication (login / me / MFA-TOTP). Owned by the
-backend-auth ticket — fill in this module only.
+backend-auth ticket, fill in this module only.
 
 Endpoint map (router prefix /auth, mounted at /api/v1/auth):
 - POST /login          public                password login → token or MFA challenge
@@ -14,7 +14,7 @@ Login hardening: Argon2id verification is skipped entirely while the account
 is locked; the 5th consecutive failure sets a 15-minute lock and resets the
 counter so the next window gets fresh attempts. Suspended staff
 (is_active=false, managed via /admin/staff) are refused before any Argon2id
-work — suspension is an administrative state, not a credential failure.
+work, suspension is an administrative state, not a credential failure.
 
 Audit: every login success/failure, MFA enrollment step and logout with a
 presentable identity lands in the audit_log via app/services/audit.py
@@ -110,7 +110,7 @@ async def admin_login(
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account suspended — contact an administrator",
+            detail="Account suspended, contact an administrator",
         )
 
     # Locked account: refuse before touching Argon2 (no work for an attacker
@@ -149,14 +149,14 @@ async def admin_login(
 
     if user.mfa_enabled:
         if not user.mfa_secret:
-            # Corrupt state — refuse rather than silently downgrading security.
+            # Corrupt state, refuse rather than silently downgrading security.
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="MFA enabled but no secret stored — contact operations",
+                detail="MFA enabled but no secret stored, contact operations",
             )
         return MfaRequiredResponse(challenge_token=create_mfa_challenge_token(user.email))
 
-    # Login is only "successful" once a token is issued — for MFA accounts
+    # Login is only "successful" once a token is issued, for MFA accounts
     # that happens in /mfa/challenge, not here.
     await record(
         db,
@@ -202,11 +202,11 @@ async def mfa_challenge(
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account suspended — contact an administrator",
+            detail="Account suspended, contact an administrator",
         )
 
     # A lock set after this challenge was issued (e.g. by password failures)
-    # still blocks completion — the lockout is account-wide, not flow-scoped.
+    # still blocks completion, the lockout is account-wide, not flow-scoped.
     if is_locked_out(user.locked_until_utc):
         retry_after = lockout_retry_after_seconds(user.locked_until_utc)
         raise HTTPException(
@@ -332,7 +332,7 @@ async def admin_me(
     db: AsyncSession = Depends(get_session),
 ) -> AdminMeResponse:
     """Identity introspection for any authenticated admin role (DB is the
-    source of truth — mfa_enabled is not a token claim)."""
+    source of truth, mfa_enabled is not a token claim)."""
     user = await _get_admin(db, principal.subject)
     if user is None:
         raise HTTPException(
@@ -348,7 +348,7 @@ async def change_own_password(
     db: AsyncSession = Depends(get_session),
 ) -> PasswordChangeResponse:
     """Change the CALLER's own password (identity comes from the token's
-    Principal.subject — the email — never from the request body).
+    Principal.subject, the email, never from the request body).
 
     The current password must verify against the stored Argon2id hash
     (400 on mismatch); the new one is re-hashed with the same scheme used
@@ -384,7 +384,7 @@ async def admin_logout(
     """Stateless JWTs: there is no server session to destroy. The client
     discards the token; server-side revocation is a future hardening item.
 
-    Logout stays public (a tokenless call is still a 200 — there is nothing
+    Logout stays public (a tokenless call is still a 200, there is nothing
     to invalidate), but when a valid admin token IS presented the logout is
     recorded in the audit trail; an anonymous logout has no actor to record.
     """
@@ -403,4 +403,4 @@ async def admin_logout(
                 target=str(claims.get("sub", "")),
             )
             await db.commit()
-    return LogoutResponse(detail="Logged out — discard the token client-side.")
+    return LogoutResponse(detail="Logged out, discard the token client-side.")

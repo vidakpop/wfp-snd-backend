@@ -1,4 +1,4 @@
-"""Content registry admin API — modules, assets, publish (WFP-EP-1 story 5).
+"""Content registry admin API, modules, assets, publish (WFP-EP-1 story 5).
 
 Contract:
 - Reads (list/detail/languages) are open to both admin roles; every write
@@ -8,14 +8,14 @@ Contract:
   on anything else, never a silent default).
 - Clinical gate: MIL06 stays non-publishable until programme sign-off.
   Any attempt to create it publishable, patch it publishable, or publish
-  it gets an honest 422 — the gate lives in code, not just in seed data.
+  it gets an honest 422, the gate lives in code, not just in seed data.
 - Assets reference uploaded files by URI + sha256 (64 hex chars); upserts
   key on (module_code, asset_key, language) so re-uploading a language
   variant updates in place instead of duplicating. Media is never
-  fabricated here — the file must already exist at file_uri. Two paths
+  fabricated here, the file must already exist at file_uri. Two paths
   keep that true: POST .../assets/upload streams a multipart file to the
-  VPS disk (asset_storage_dir) chunk-by-chunk — never slurped into
-  memory — hashing sha256 + counting size on the fly, with a hard cap
+  VPS disk (asset_storage_dir) chunk-by-chunk, never slurped into
+  memory, hashing sha256 + counting size on the fly, with a hard cap
   (asset_upload_max_bytes, 413 + partial-file cleanup when exceeded);
   POST .../assets (JSON) remains the bookkeeping endpoint for files that
   already live somewhere reachable. The stored filename is deterministic
@@ -105,7 +105,7 @@ router = APIRouter(prefix="/admin", tags=["admin-content"])
 _admin_read = require_admin_role(ROLE_ADMIN, ROLE_ME_READONLY)
 _admin_write = require_admin_role(ROLE_ADMIN)
 
-# Uploads stream to disk in 1 MiB chunks — the file is never held in memory.
+# Uploads stream to disk in 1 MiB chunks, the file is never held in memory.
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 # Same closed sets the JSON upsert enforces via pydantic Literals; the
@@ -201,7 +201,7 @@ def _asset_out(asset: ModuleAsset) -> AssetOut:
 def _stored_extension(filename: str | None) -> str:
     """Whitelisted alnum extension (≤5 chars, lowercased) from the original
     upload filename. Only this sanitized fragment ever reaches the stored
-    path — the filename itself is never trusted for storage."""
+    path, the filename itself is never trusted for storage."""
     if not filename or "." not in filename:
         return ""
     ext = filename.rsplit(".", 1)[-1].lower()
@@ -217,7 +217,7 @@ def _local_asset_path(file_uri: str) -> Path | None:
     """Resolve a file_uri to a disk path, but only when it lands inside the
     configured asset storage directory. External URIs (https CDN links
     registered through the JSON endpoint) and traversal attempts both
-    return None — this endpoint serves local storage and nothing else."""
+    return None, this endpoint serves local storage and nothing else."""
     try:
         candidate = Path(file_uri).resolve()
         if candidate.is_relative_to(Path(get_settings().asset_storage_dir).resolve()):
@@ -523,7 +523,7 @@ async def upload_asset(
     if language not in _LANGUAGES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"unsupported language {language!r} — must be 'samburu' or 'sw'",
+            detail=f"unsupported language {language!r}, must be 'samburu' or 'sw'",
         )
     if asset_type is None:
         # Derived from the content-type prefix; anything else is an honest 422.
@@ -536,7 +536,7 @@ async def upload_asset(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     f"cannot derive asset_type from content-type {file.content_type!r} "
-                    "— upload an audio/*, video/* or image/* file, or supply "
+                    "- upload an audio/*, video/* or image/* file, or supply "
                     "asset_type (audio|video|image|document)"
                 ),
             )
@@ -544,7 +544,7 @@ async def upload_asset(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=(
-                    f"unsupported asset_type {asset_type!r} — must be "
+                    f"unsupported asset_type {asset_type!r}, must be "
                     "audio, video, image or document"
                 ),
         )
@@ -552,7 +552,7 @@ async def upload_asset(
     module = await _get_module_or_404(session, module_code)
     settings = get_settings()
     extension = _stored_extension(file.filename)
-    # Deterministic stored path — only validated asset_key/language and the
+    # Deterministic stored path, only validated asset_key/language and the
     # whitelisted extension reach it, so the client filename can never
     # traverse. Uploaded to a .part sibling first so a failed upload never
     # destroys the file an existing row still points at.
@@ -592,7 +592,7 @@ async def upload_asset(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=(
                 f"uploaded file exceeds the {max_bytes}-byte "
-                f"({max_bytes // (1024 * 1024)} MiB) limit — at least "
+                f"({max_bytes // (1024 * 1024)} MiB) limit, at least "
                 f"{size_bytes} bytes received; the partial file was discarded"
             ),
         )
@@ -621,7 +621,7 @@ async def upload_asset(
         )
         session.add(asset)
     else:
-        # Upsert key stays fixed; the media facts are replaced in place —
+        # Upsert key stays fixed; the media facts are replaced in place -
         # including duration_sec (a stale duration for a replaced file
         # would be a lie; it goes back to unknown until measured again).
         asset.asset_type = asset_type
@@ -649,7 +649,7 @@ async def upload_asset(
     # Post-commit cleanup: when the upsert moved the file to a new path, the
     # old stored file is stale. Only files inside asset storage are touched
     # (an old external URI is left alone), and only after the new row is
-    # durable — a failure here leaves an orphan, never a broken reference.
+    # durable, a failure here leaves an orphan, never a broken reference.
     if old_uri is not None and old_uri != file_uri:
         old_path = _local_asset_path(old_uri)
         if old_path is not None:
@@ -754,7 +754,7 @@ async def get_asset_file(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"asset {asset_id!r} not found",
         )
-    # Only ever serve files inside asset storage — external URIs (JSON
+    # Only ever serve files inside asset storage, external URIs (JSON
     # endpoint) and traversal-shaped URIs are refused, not read from disk.
     path = _local_asset_path(asset.file_uri)
     if path is None:
@@ -822,7 +822,7 @@ async def publish_module(
             detail=f"module {module_code!r} has no assets to publish",
         )
 
-    # Canonical manifest: sorted keys, sorted assets, compact separators —
+    # Canonical manifest: sorted keys, sorted assets, compact separators -
     # the same module state always hashes to the same digest.
     manifest = {
         "module_code": module.module_code,
@@ -856,7 +856,7 @@ async def publish_module(
             package_version=package_version,
             audience_track=module.audience_track,
             manifest_sha256=manifest_sha256,
-            # Frozen snapshot of the canonical manifest — packages/latest
+            # Frozen snapshot of the canonical manifest, packages/latest
             # serves THIS, never a recomputation from live module state.
             manifest_json=canonical,
             # The bundle packaging pipeline fills this; never fabricated here.
@@ -1084,7 +1084,7 @@ async def list_module_screens(
     """The screen map: every block the tablet will show, in delivery
     order, with the slots each block consumes and which uploads fill
     them (per language, keyed by the canonical <field>_<block_id>).
-    Coverage is computed live against module_assets — never stored, so
+    Coverage is computed live against module_assets, never stored, so
     an upload appears the moment it lands. game_ref slots point at deck
     authoring (game authoring page), not uploads."""
     module = await _get_module_or_404(session, module_code)
@@ -1153,7 +1153,7 @@ async def list_languages(
 ) -> list[LanguageAssetCount]:
     """The catalogue table is the source of which languages exist; asset
     counts join in so coverage is real, never assumed. Assets whose
-    language never entered the catalogue still surface — the union keeps
+    language never entered the catalogue still surface, the union keeps
     the old asset-derived honesty."""
     counts: dict[str, int] = dict(
         (

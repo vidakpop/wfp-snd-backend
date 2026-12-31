@@ -19,7 +19,7 @@ class PackageAssetOut(BaseModel):
 
 
 class PackageLatestResponse(BaseModel):
-    """up_to_date=true carries ONLY package_version — the tablet already
+    """up_to_date=true carries ONLY package_version, the tablet already
     holds it, no manifest or asset list is re-sent. A real update carries
     the frozen manifest snapshot plus per-asset download URLs."""
     up_to_date: bool

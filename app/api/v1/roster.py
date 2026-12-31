@@ -1,4 +1,4 @@
-"""Device-facing roster manifest — the tablet's pull-and-cache truth.
+"""Device-facing roster manifest, the tablet's pull-and-cache truth.
 
 The tablet asks for this on every online sync cycle and refreshes its local
 SQLCipher roster ONLY when the version hash changed (offline weeks keep the

@@ -1,4 +1,4 @@
-"""Admin staff account management — list, create, role change, suspend.
+"""Admin staff account management, list, create, role change, suspend.
 
 Contract:
 - ROLE_ADMIN only (ME_READONLY gets 403 on every route here): staff
@@ -9,11 +9,11 @@ Contract:
   POST /auth/me/password. Admin-driven password RESETS are out of scope
   for this pass (planned follow-up ticket).
 - Self-protection: an admin cannot change their own role or activation
-  state (422) — no accidental demotion/lockout of the acting admin.
+  state (422), no accidental demotion/lockout of the acting admin.
 - Suspended staff (is_active=false) are refused at login (admin_auth.py);
   already-issued tokens remain valid until their normal expiry.
 - Every state change is audited (STAFF_CREATED / STAFF_ROLE_CHANGED /
-  STAFF_SUSPENDED / STAFF_REACTIVATED) — one row per changed aspect.
+  STAFF_SUSPENDED / STAFF_REACTIVATED), one row per changed aspect.
 """
 from __future__ import annotations
 

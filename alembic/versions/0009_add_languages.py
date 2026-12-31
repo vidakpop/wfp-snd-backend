@@ -3,7 +3,7 @@
 Additive-only: one new table (languages), seeded with the programme's two
 approved narration languages. The catalogue is the single source of which
 languages exist; module_assets count against it via the same string codes
-(no FK by design — the asset path predates the catalogue and the codes are
+(no FK by design, the asset path predates the catalogue and the codes are
 contract-stable). GET /admin/languages keeps its old field names
 (language, asset_count) and gains label/status/updated_at_utc.
 
@@ -23,8 +23,8 @@ down_revision: str | None = "0008"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Approved narration languages (programme brief §02): Samburu first —
-# the field voice — with Swahili as the approved secondary.
+# Approved narration languages (programme brief §02): Samburu first -
+# the field voice, with Swahili as the approved secondary.
 LANGUAGE_SEED_ROWS: list[dict[str, str]] = [
     {
         "code": "samburu",

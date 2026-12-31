@@ -2,13 +2,13 @@
 
 Read-only console endpoints over the programme universe seeded into Neon
 (app/tools/seed_programme.py, mirroring the frontend registry). Every route
-accepts both admin roles (ADMIN, ME_READONLY) — there is no write path here.
+accepts both admin roles (ADMIN, ME_READONLY), there is no write path here.
 
 Honesty rules (admin brief §03/§08/§13):
 - Sync bands are computed from tablet_devices.last_sync_at_utc vs now()
-  (active ≤ 7d · expected 8–28d · stale > 28d or never synced), floor-of-days
+  (active ≤ 7d · expected 8-28d · stale > 28d or never synced), floor-of-days
   exactly like the frontend's daysSinceSync. Counts are SQL aggregates over
-  whatever is actually in the database — no fake numbers, empty → 0.
+  whatever is actually in the database, no fake numbers, empty → 0.
 - Facilitator community is derived from the facilitator's tablet (the
   schema has no facilitator community column).
 """
@@ -69,7 +69,7 @@ router = APIRouter(prefix="/admin", tags=["admin-programme"])
 _admin = require_admin_role(ROLE_ADMIN, ROLE_ME_READONLY)
 
 # Band cutoffs in continuous time. floor(age_days) ≤ 7  ⟺  age < 8d,
-# floor(age_days) ≤ 28 ⟺ age < 29d — mirrors registry.ts daysSinceSync.
+# floor(age_days) ≤ 28 ⟺ age < 29d, mirrors registry.ts daysSinceSync.
 _ACTIVE_CUTOFF = timedelta(days=8)
 _EXPECTED_CUTOFF = timedelta(days=29)
 _SYNCED_30D_CUTOFF = timedelta(days=30)
@@ -90,8 +90,8 @@ def _cohort_session_stats(
     """Honest roll-up over the typed projection rows for one group.
 
     attendance_rate_pct is average attendance: total registered across
-    sessions / (active roster size x sessions) — None when the group has
-    no active roster — never a fake denominator over zero.
+    sessions / (active roster size x sessions). None when the group has
+    no active roster, never a fake denominator over zero.
     """
     total = len(sessions)
     completed = sum(
@@ -152,7 +152,7 @@ def _device_out(
 
 
 def _int(value: object) -> int:
-    """SQL SUM() is NULL over zero rows — honest 0, never a fake number."""
+    """SQL SUM() is NULL over zero rows, honest 0, never a fake number."""
     return int(value) if value is not None else 0
 
 

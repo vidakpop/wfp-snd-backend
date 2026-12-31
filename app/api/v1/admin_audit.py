@@ -1,8 +1,8 @@
-"""Audit log reader — paginated, newest first.
+"""Audit log reader, paginated, newest first.
 
 Both admin roles may read the audit trail (WFP receives reviewed
 aggregates; ME_READONLY is the research/monitoring read role). The trail
-itself is append-only: nothing in this module writes it — capture happens
+itself is append-only: nothing in this module writes it, capture happens
 at each action site via app/services/audit.py.
 """
 from __future__ import annotations

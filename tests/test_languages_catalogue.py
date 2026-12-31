@@ -1,4 +1,4 @@
-"""Languages catalogue — governed CRUD + coverage.
+"""Languages catalogue, governed CRUD + coverage.
 
 The catalogue table is the single source of which narration languages
 exist; asset counts join in so coverage is real. Writes are ADMIN-only
@@ -117,7 +117,7 @@ async def test_delete_guard_and_clean_delete(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
     await _seed(session_maker)
-    # A language with assets must not be deletable — the guard names the blocker.
+    # A language with assets must not be deletable, the guard names the blocker.
     upsert = await client.post(
         f"{ADMIN_API}/modules/MIL01/assets",
         headers=_admin_headers(),
@@ -146,7 +146,7 @@ async def test_delete_guard_and_clean_delete(
         f"{ADMIN_API}/modules/MIL01/assets/{asset_id}", headers=_admin_headers()
     )
     assert gone.status_code == 200
-    # (sw is a programme seed — retire it rather than delete in practice;
+    # (sw is a programme seed, retire it rather than delete in practice;
     # here we prove the guard opened, then put it back by NOT deleting.)
 
     # A catalogue-only language with no assets deletes cleanly.
@@ -173,7 +173,7 @@ async def test_delete_guard_and_clean_delete(
 async def test_asset_only_language_still_surfaces(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Assets whose language never entered the catalogue keep reporting —
+    """Assets whose language never entered the catalogue keep reporting -
     the registry never hides data it holds (union honesty)."""
     await _seed(session_maker)
     listed = await client.get(f"{ADMIN_API}/languages", headers=_admin_headers())

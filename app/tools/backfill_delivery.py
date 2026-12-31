@@ -6,7 +6,7 @@ synced batches (Neon prod, VPS staging):
     python -m app.tools.backfill_delivery
 
 Idempotent: rows are upserted keyed by entity_uuid, replayed in received
-order so the latest stored snapshot lands last — the projection ends in
+order so the latest stored snapshot lands last, the projection ends in
 the same state an online ingest would have produced.
 """
 from __future__ import annotations

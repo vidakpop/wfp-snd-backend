@@ -1,4 +1,4 @@
-"""Content package delivery — the tablet-facing read side of the content
+"""Content package delivery, the tablet-facing read side of the content
 pipeline (spec A09, package hot-swap).
 
 A published package is an immutable snapshot: `manifest_json` froze the
@@ -7,7 +7,7 @@ THAT, never a recomputation from live module state. A tablet asks for the
 latest package for its device profile, compares `package_version` with what
 it already holds, and downloads only when the server says something newer
 exists. Asset bytes stream from the same `asset_storage_dir` the admin
-upload wrote them to — nothing is copied or re-derived.
+upload wrote them to, nothing is copied or re-derived.
 
 Auth: per-device JWT (require_device validates token, device existence and
 revocation on every call). The tablet also runs /auth/device-check on
@@ -45,7 +45,7 @@ PROFILE_TRACKS: dict[str, tuple[str, ...]] = {
 
 
 def _local_asset_path(file_uri: str) -> Path | None:
-    """Resolve a stored file_uri to a local path inside asset storage —
+    """Resolve a stored file_uri to a local path inside asset storage -
     the same containment rule the admin file endpoint enforces."""
     if not file_uri:
         return None
@@ -79,13 +79,13 @@ async def _resolve_assets(
         key = (str(a.get("asset_key")), str(a.get("language")))
         row = by_key.get(key)
         if row is None:
-            # An asset deleted after publish — the package row still names
+            # An asset deleted after publish, the package row still names
             # it, but there is nothing to serve. Surface it honestly.
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     f"published asset {key[0]!r} ({key[1]}) is missing from "
-                    f"the registry for module {module_code!r} — republish "
+                    f"the registry for module {module_code!r}, republish "
                     f"the module to fix the package"
                 ),
             )
@@ -118,7 +118,7 @@ async def packages_latest(
     if tracks is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"unknown device profile {profile!r} — must be FACILITATOR or HOUSEHOLD",
+            detail=f"unknown device profile {profile!r}, must be FACILITATOR or HOUSEHOLD",
         )
     device = await session.get(TabletDevice, principal.subject)
     assert device is not None  # require_device verified existence
@@ -170,7 +170,7 @@ async def packages_latest(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"package {package.package_version!r} predates manifest "
-                f"snapshots — republish the module to serve it to tablets"
+                f"snapshots, republish the module to serve it to tablets"
             ),
         )
 

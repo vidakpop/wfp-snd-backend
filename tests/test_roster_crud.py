@@ -1,9 +1,9 @@
-"""Roster CRUD completion — guarded deletes, participant create, cohort
+"""Roster CRUD completion, guarded deletes, participant create, cohort
 patch, per-entity exports, communities bulk import.
 
 Runs on the isolated per-test database (conftest). The interlink tests
 assert the 422 blocker messages AND that the blocked rows survive; the
-happy-path deletes assert the audit ledger rows (the permanent record —
+happy-path deletes assert the audit ledger rows (the permanent record -
 there are no soft-delete columns).
 """
 from __future__ import annotations
@@ -285,7 +285,7 @@ async def test_delete_cohort_blocked_by_facilitator_assignment(
 async def test_delete_cohort_blocked_by_device_string_link(
     client, session_maker, seeded, admin_headers
 ) -> None:
-    """TabletDevice.group_cohort_id is a plain string, not an FK — the
+    """TabletDevice.group_cohort_id is a plain string, not an FK, the
     guard is the only thing stopping this dangling link."""
     async with session_maker() as session:
         community = await session.scalar(
@@ -368,7 +368,7 @@ async def test_delete_facilitator_blocked_by_current_assignment(
 async def test_delete_facilitator_blocked_by_historical_assignment(
     client, session_maker, seeded, admin_headers
 ) -> None:
-    """Ended assignments are preserved history (§03) — they block too,
+    """Ended assignments are preserved history (§03), they block too,
     they are not silently destroyed with the facilitator."""
     async with session_maker() as session:
         cohort = await session.scalar(
@@ -413,7 +413,7 @@ async def test_delete_facilitator_unknown_404(client, admin_headers) -> None:
 async def test_delete_participant_hard_delete_only_that_row(
     client, session_maker, seeded, admin_headers
 ) -> None:
-    """No FK points at participants (models verified) — the delete removes
+    """No FK points at participants (models verified), the delete removes
     exactly this row; the cohort survives; the audit keeps the code."""
     r = await client.delete(f"/api/v1/admin/participants/{PART}", headers=admin_headers)
     assert r.status_code == 200
@@ -1028,7 +1028,7 @@ async def test_deviceless_facilitator_visible_in_list_and_detail(
     client, session_maker, seeded, admin_headers
 ) -> None:
     """A facilitator created without a tablet is legitimate (awaiting
-    device assignment) — the roster list and detail must both answer."""
+    device assignment), the roster list and detail must both answer."""
     created = await client.post(
         "/api/v1/admin/facilitators",
         headers=admin_headers,

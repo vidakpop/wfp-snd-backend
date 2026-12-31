@@ -1,6 +1,6 @@
 """Admin accounts: password change, staff CRUD, audit log capture + reader.
 
-Isolated per-test database (conftest) — no Neon mutation. Admin actors are
+Isolated per-test database (conftest), no Neon mutation. Admin actors are
 created directly in the DB (Argon2id hash of a known test password) under
 unique test_accounts_* emails; login goes through the real /auth/login.
 """

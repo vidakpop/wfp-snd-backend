@@ -2,7 +2,7 @@
 
 Privacy invariants (admin brief §04):
 - Participant payloads expose ONLY code/cohort/language/active/ivr_opt_in/
-  consent timestamp — never surrogate ids or msisdn_hash.
+  consent timestamp, never surrogate ids or msisdn_hash.
 - No AdminUser field (password_hash, MFA secret) is ever exposed; alert
   owners are staff roles, never personal names.
 """
@@ -102,7 +102,7 @@ class CohortOut(BaseModel):
     group_code: str
     cohort_name: str
     audience: str
-    # Legacy seeded/planned size — kept for existing clients; the honest
+    # Legacy seeded/planned size, kept for existing clients; the honest
     # group size is participant_count (active roster rows).
     roster_size: int
     participant_count: int
@@ -164,7 +164,7 @@ class CohortSessionStats(BaseModel):
     """Session roll-up for one group (typed projections, honest zeros).
 
     `attendance_rate_pct` is average attendance: SUM(registered) /
-    (active roster size x sessions) — None when the group has no active
+    (active roster size x sessions). None when the group has no active
     roster to divide by, never a fabricated denominator.
     """
 
@@ -178,14 +178,14 @@ class CohortSessionStats(BaseModel):
 
 
 class CohortDetail(BaseModel):
-    """Single-group read model — the delivery-spine hub (admin §03).
+    """Single-group read model, the delivery-spine hub (admin §03).
 
     The group is the unit of delivery: this carries the group facts with
     full assignment history, the paged roster in register order (by code),
-    the devices that pull this group's roster manifest — a tablet pinned
+    the devices that pull this group's roster manifest, a tablet pinned
     to the group (`group_cohort_id`) or hosting a currently assigned
     facilitator, the same scope the device manifest computes
-    (roster.py) — and the session stats from the typed delivery
+    (roster.py), and the session stats from the typed delivery
     projections. `participants_total` is the honest row count; MIL and
     HUSBAND cohorts may run roll-call-only with an empty roster.
     """
@@ -249,7 +249,7 @@ class SessionDetail(BaseModel):
 
 
 class ParticipantOut(BaseModel):
-    """Coded participant — deliberately minimal on the wire (§04 privacy).
+    """Coded participant, deliberately minimal on the wire (§04 privacy).
 
     `display_name` is the RESTRICTED master-roster field: server-side
     only, admin-authenticated reads, never in the device roster manifest
@@ -270,7 +270,7 @@ class ParticipantOut(BaseModel):
 class ParticipantConsentPatchRequest(BaseModel):
     """Record or withdraw IVR consent (audited, ADMIN only). Consent is
     voluntary and separate from registration; recording it stamps the
-    time, withdrawing clears the stamp — the audit row is the ledger."""
+    time, withdrawing clears the stamp, the audit row is the ledger."""
 
     ivr_opt_in: bool
     consent_note: str = Field(default="", max_length=200)
@@ -280,7 +280,7 @@ class ParticipantPinPatchRequest(BaseModel):
     """Provision, rotate, or clear a participant's OPTIONAL register PIN.
 
     This is the "provisioned separately" path (§04): PINs never travel
-    through bulk imports. A null pin clears it — the tablet register hides
+    through bulk imports. A null pin clears it, the tablet register hides
     the PIN affordance for that participant until one is provisioned.
     """
 
@@ -314,7 +314,7 @@ class FacilitatorListItem(BaseModel):
     languages: list[str]
     device_id: str | None
     # The tablet keypad code the facilitator types to sign in (walkthrough
-    # 03). None = not provisioned — they cannot sign in until the admin sets
+    # 03). None = not provisioned, they cannot sign in until the admin sets
     # one. The admin portal shows it so staff can hand it to the facilitator
     # and verify device sign-in during training.
     login_code: str | None = None
@@ -363,7 +363,7 @@ class ResolveAlertRequest(BaseModel):
 
 
 class AlertEventOut(BaseModel):
-    """One lifecycle action on an alert — the incident history."""
+    """One lifecycle action on an alert, the incident history."""
 
     id: str
     action: Literal["acknowledged", "resolved"]
@@ -409,7 +409,7 @@ class CreateCohortRequest(BaseModel):
     meeting_schedule: str | None = Field(default=None, max_length=120)
     roster_size: int = Field(default=0, ge=0)
     active: bool = True
-    # Initial facilitator assignment (optional — can be assigned later).
+    # Initial facilitator assignment (optional, can be assigned later).
     facilitator_code: str | None = Field(default=None, max_length=32)
     valid_from: str | None = Field(default=None, max_length=16)
 
@@ -422,7 +422,7 @@ class AssignFacilitatorRequest(BaseModel):
 
 
 class CreateParticipantRequest(BaseModel):
-    """Single participant create — the bulk import's per-row logic, one row.
+    """Single participant create, the bulk import's per-row logic, one row.
 
     The cohort determines the audience (no audience field to get wrong);
     language and status are the same closed sets the bulk import accepts.
@@ -441,7 +441,7 @@ class CreateParticipantRequest(BaseModel):
 
 
 class ParticipantPatchRequest(BaseModel):
-    """Partial participant edit — master-roster fields only.
+    """Partial participant edit, master-roster fields only.
 
     The code and cohort are the roster keys and never move; consent and
     PIN have their own dedicated, audited endpoints. Only the fields
@@ -459,7 +459,7 @@ class CohortPatchRequest(BaseModel):
 
     Only non-key, non-linked fields are editable: group_code is the stable
     roster key, audience fixes the content track participants were
-    recruited for, and community_id is the device/participant interlink —
+    recruited for, and community_id is the device/participant interlink -
     none of them move here.
     """
 
@@ -476,7 +476,7 @@ class FacilitatorPatchRequest(BaseModel):
     """Partial facilitator metadata edit.
 
     facilitator_code is the stable roster key and device_id is the device
-    interlink (device custody moves through assignments) — neither is
+    interlink (device custody moves through assignments), neither is
     editable here. As with the cohort patch, a field set to null means
     "not supplied", so nullable columns are not cleared through this
     endpoint.
@@ -505,7 +505,7 @@ class DeleteResult(BaseModel):
 
 
 class CommunityPatchRequest(BaseModel):
-    """Partial community edit — archive is active=False."""
+    """Partial community edit, archive is active=False."""
 
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     county: str | None = Field(default=None, max_length=64)
@@ -546,7 +546,7 @@ class BulkImportResult(BaseModel):
 
 
 class SupportContactOut(BaseModel):
-    """Offline help-directory entry. Phone is stored in full — these are
+    """Offline help-directory entry. Phone is stored in full, these are
     institutional service numbers the tablet dials, not participant PII."""
 
     contact_id: str
