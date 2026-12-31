@@ -219,6 +219,11 @@ class FacilitatorListItem(BaseModel):
     status: str
     languages: list[str]
     device_id: str | None
+    # The tablet keypad code the facilitator types to sign in (walkthrough
+    # 03). None = not provisioned — they cannot sign in until the admin sets
+    # one. The admin portal shows it so staff can hand it to the facilitator
+    # and verify device sign-in during training.
+    login_code: str | None = None
     # The schema has no facilitator.community column: community is derived
     # from the facilitator's tablet (every facilitator owns exactly one).
     community_code: str | None

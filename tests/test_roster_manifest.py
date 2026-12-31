@@ -366,3 +366,33 @@ async def test_facilitator_login_code_rejects_non_digits(client, admin_headers):
         headers=admin_headers,
     )
     assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_facilitators_list_exposes_login_code(
+    client, admin_headers, device_headers
+):
+    """The admin portal needs to SEE the code to hand it to the facilitator
+    and verify device sign-in during training — the list answers carry it."""
+    created = await client.post(
+        "/api/v1/admin/facilitators",
+        json={
+            "facilitator_code": "FAC-RST-20",
+            "display_name": "Facilitator 20",
+            "device_id": TEST_DEVICE_ID,
+            "login_code": "2468",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    # The create + patch responses carry the code too.
+    assert created.json()["login_code"] == "2468"
+
+    listed = await client.get("/api/v1/admin/facilitators", headers=admin_headers)
+    assert listed.status_code == 200
+    row = next(f for f in listed.json() if f["facilitator_code"] == "FAC-RST-20")
+    assert row["login_code"] == "2468"
+
+    detail = await client.get("/api/v1/admin/facilitators/FAC-RST-20", headers=admin_headers)
+    assert detail.status_code == 200
+    assert detail.json()["facilitator"]["login_code"] == "2468"
