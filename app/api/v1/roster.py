@@ -85,7 +85,6 @@ async def roster_manifest(
                 .where(
                     FacilitatorAssignment.facilitator_id.in_(facilitator_ids),
                     FacilitatorAssignment.is_current.is_(True),
-                    Cohort.active.is_(True),
                 )
                 .order_by(Cohort.group_code)
             )
@@ -131,7 +130,12 @@ async def roster_manifest(
             for f in sorted(facilitator_rows, key=lambda f: f.facilitator_code)
         ],
         "groups": [
-            {"group_code": c.group_code, "audience": c.audience, "display_name": c.cohort_name}
+            {
+                "group_code": c.group_code,
+                "audience": c.audience,
+                "display_name": c.cohort_name,
+                "active": c.active,
+            }
             for c in group_rows
         ],
         "participants": [p.model_dump() for p in participants],

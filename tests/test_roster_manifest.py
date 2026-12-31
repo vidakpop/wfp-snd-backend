@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.security import ROLE_ADMIN, create_admin_token
@@ -396,3 +397,21 @@ async def test_facilitators_list_exposes_login_code(
     detail = await client.get("/api/v1/admin/facilitators/FAC-RST-20", headers=admin_headers)
     assert detail.status_code == 200
     assert detail.json()["facilitator"]["login_code"] == "2468"
+
+
+@pytest.mark.asyncio
+async def test_archived_group_syncs_with_active_flag(
+    client, device_headers, session_maker, seeded_roster
+) -> None:
+    """An archived group stays on the wire with active=false: the device
+    keeps its history linkage while pickers hide it (A05)."""
+    async with session_maker() as s:
+        cohort = await s.scalar(select(Cohort).where(Cohort.group_code == "GRP-SMBC-MIL-01"))
+        assert cohort is not None
+        cohort.active = False
+        await s.commit()
+
+    r = await client.get("/api/v1/roster/manifest", headers=device_headers)
+    assert r.status_code == 200
+    mine = [g for g in r.json()["groups"] if g["group_code"] == "GRP-SMBC-MIL-01"]
+    assert mine and mine[0]["active"] is False
