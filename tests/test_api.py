@@ -77,6 +77,53 @@ async def test_sync_batch_gzip_idempotent_double_upload(
         assert count == 2  # A08: duplicate uploads produce zero duplicate rows
 
 
+async def test_sync_latest_wins_on_entity_update(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    """A resent entity_uuid carries a NEWER snapshot: the stored payload must
+    update (single-writer per device). First-wins dedupe froze every entity
+    at its first sync - an attendance row linked to an IVR number, a session
+    advancing blocks, guest counts never reached the reporting layer."""
+    batch1 = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    body1, sha1 = gz(batch1)
+    headers1 = {
+        **device_headers,
+        "content-encoding": "gzip", "content-type": "application/json",
+        "x-payload-sha256": sha1,
+        "x-contract-version": "1.0.0",
+        "x-device-id": TEST_DEVICE,
+    }
+    r1 = await client.post("/api/v1/sync/batch", content=body1, headers=headers1)
+    assert r1.status_code == 200
+    assert r1.json()["accepted"] == 1
+
+    entity_uuid = batch1["rows"][0]["entity_uuid"]
+    batch2 = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    batch2["rows"][0]["entity_uuid"] = entity_uuid
+    batch2["rows"][0]["payload"]["completion_status"] = "SAVED_INCOMPLETE"
+    body2, sha2 = gz(batch2)
+    headers2 = {
+        **device_headers,
+        "content-encoding": "gzip", "content-type": "application/json",
+        "x-payload-sha256": sha2,
+        "x-contract-version": "1.0.0",
+        "x-device-id": TEST_DEVICE,
+    }
+    r2 = await client.post("/api/v1/sync/batch", content=body2, headers=headers2)
+    assert r2.status_code == 200
+    assert r2.json()["deduped"] == 1  # updated the existing row, not inserted
+
+    async with session_maker() as s:
+        count = await s.scalar(select(func.count()).select_from(SyncedEntity))
+        assert count == 1  # still one row per entity_uuid
+        row = (
+            await s.execute(select(SyncedEntity).where(SyncedEntity.entity_uuid == entity_uuid))
+        ).scalar_one()
+        assert row.payload["completion_status"] == "SAVED_INCOMPLETE"  # latest won
+
+
 async def test_sync_clock_reconciliation_flags_1970_reset(
     client: AsyncClient,
     device_headers: dict,
