@@ -41,6 +41,7 @@ from app.schemas.admin_programme import (
     AlertOut,
     AlertStatus,
     AssignmentOut,
+    CohortDetail,
     CohortListItem,
     CohortOut,
     CohortRef,
@@ -465,6 +466,132 @@ async def list_cohorts(
         )
         for cohort, community, facilitator in rows
     ]
+
+
+@router.get(
+    "/cohorts/{group_code}",
+    response_model=CohortDetail,
+    summary="Group read model: facts + assignment history + paged roster + pulling devices",
+)
+async def get_cohort(
+    group_code: str,
+    roster_limit: int = Query(default=200, ge=1, le=500),
+    roster_offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin,
+) -> CohortDetail:
+    row = (
+        await session.execute(
+            select(Cohort, Community)
+            .outerjoin(Community, Cohort.community_id == Community.id)
+            .where(Cohort.group_code == group_code)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"cohort {group_code!r} not found",
+        )
+    cohort, community = row
+    now = datetime.now(UTC)
+
+    # Assignment history for this cohort (facilitator + group codes via joins).
+    assignments = (await _assignments_for_cohorts(session, [cohort.id])).get(
+        cohort.group_code, []
+    )
+
+    # Paged roster in register order (by participant code).
+    participant_rows = (
+        await session.scalars(
+            select(Participant)
+            .where(Participant.cohort_id == cohort.id)
+            .order_by(Participant.participant_code)
+            .limit(roster_limit)
+            .offset(roster_offset)
+        )
+    ).all()
+    participants_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(Participant)
+            .where(Participant.cohort_id == cohort.id)
+        )
+        or 0
+    )
+
+    # Devices that pull this roster: pinned to the group, or hosting a
+    # currently-assigned facilitator (the manifest scope, roster.py).
+    assigned_device_ids = (
+        await session.scalars(
+            select(Facilitator.device_id)
+            .join(
+                FacilitatorAssignment,
+                FacilitatorAssignment.facilitator_id == Facilitator.id,
+            )
+            .where(
+                FacilitatorAssignment.cohort_id == cohort.id,
+                FacilitatorAssignment.is_current.is_(True),
+                Facilitator.device_id.is_not(None),
+            )
+        )
+    ).all()
+    device_rows = (
+        await session.scalars(
+            select(TabletDevice)
+            .where(
+                or_(
+                    TabletDevice.group_cohort_id == cohort.group_code,
+                    TabletDevice.tablet_device_id.in_(assigned_device_ids),
+                )
+            )
+            .order_by(TabletDevice.tablet_device_id)
+        )
+    ).all()
+
+    community_code = community.community_code if community else None
+    community_name = community.display_name if community else None
+    return CohortDetail(
+        cohort=CohortOut(
+            group_code=cohort.group_code,
+            cohort_name=cohort.cohort_name,
+            audience=cohort.audience,
+            roster_size=cohort.roster_size,
+            active=cohort.active,
+            start_date=cohort.start_date,
+            target_module=cohort.target_module,
+            meeting_schedule=cohort.meeting_schedule,
+            assignments=assignments,
+        ),
+        community=(
+            CommunityRef(
+                community_code=community_code, display_name=community_name
+            )
+            if community
+            else None
+        ),
+        participants=[
+            ParticipantOut(
+                participant_code=p.participant_code,
+                cohort_code=cohort.group_code,
+                preferred_language=p.preferred_language,
+                active=p.active,
+                ivr_opt_in=p.ivr_opt_in,
+                ivr_consent_at_utc=p.ivr_consent_at_utc,
+                pin_display=p.pin_display,
+            )
+            for p in participant_rows
+        ],
+        participants_total=participants_total,
+        devices=[
+            _device_out(
+                d,
+                now,
+                community_code=community_code,
+                community_name=community_name,
+            )
+            for d in device_rows
+        ],
+    )
 
 
 # ------------------------------------------------------------------ devices ----
