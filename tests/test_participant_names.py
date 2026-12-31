@@ -3,8 +3,9 @@
 Server-side only, everywhere the guarantee matters:
   - admin create / list / detail / patch carry the name (auth'd staff),
   - bulk import accepts an optional full_name / display_name column,
-  - the DEVICE ROSTER MANIFEST never carries it (display_label stays
-    code-derived — the tablet register is name-free, §04 KDPA),
+  - the DEVICE ROSTER MANIFEST carries it for the facilitator's
+    roll-call register (encrypted at rest on device — the register must
+    show who is who; still NEVER in exports/analytics/audit),
   - the WFP/M&E participants export stays codes-only,
   - the audit trail records touched field names, never the name value.
 """
@@ -155,7 +156,7 @@ async def test_create_patch_and_read_carry_name(
 
 
 @pytest.mark.asyncio
-async def test_manifest_and_exports_stay_name_free(
+async def test_manifest_carries_roll_call_name_exports_stay_codes_only(
     client, roster_with_group
 ) -> None:
     await client.post(
@@ -169,7 +170,7 @@ async def test_manifest_and_exports_stay_name_free(
         },
     )
 
-    # The device manifest: code-derived label, no name key anywhere.
+    # The device manifest: the register roll-call reads the roster name;
     r = await client.get("/api/v1/roster/manifest", headers=DEVICE)
     assert r.status_code == 200
     manifest = r.json()
@@ -183,11 +184,16 @@ async def test_manifest_and_exports_stay_name_free(
         "participant_code",
         "group_code",
         "display_label",
+        "display_name",
         "pin",
+        "ivr_linked",
         "active",
     }
     assert participant["display_label"] == "Participant 01"  # code-derived
-    assert "Nalamon" not in r.text
+    # The register roll-call reads the roster name (facilitator device).
+    assert participant["display_name"] == "Nalamon Lenguroi"
+    # IVR linkage reflects the admin's truth (consent + captured hash).
+    assert participant["ivr_linked"] is False
 
     # The WFP/M&E participants export stays codes-only.
     r = await client.get("/api/v1/admin/participants/export.xlsx", headers=ADMIN)

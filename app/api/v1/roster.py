@@ -107,7 +107,9 @@ async def roster_manifest(
             participant_code=p.participant_code,
             group_code=cohort_group_code[p.cohort_id],
             display_label=_participant_label(p.participant_code),
+            display_name=p.display_name,
             pin=p.pin_display,
+            ivr_linked=bool(p.ivr_opt_in and p.msisdn_hash),
             active=p.active,
         )
         for p in participant_rows
