@@ -46,6 +46,21 @@ async def group_universe(
             community_code=COMM_CODE, display_name="Detail Test Community"
         )
         session.add(community)
+        # Devices FIRST: facilitators.device_id is a real FK — Postgres
+        # (CI) enforces it at flush, SQLite never did locally.
+        session.add(
+            TabletDevice(
+                tablet_device_id=PINNED_DEVICE,
+                device_profile="FACILITATOR",
+                group_cohort_id=GROUP_CODE,
+            )
+        )
+        session.add(
+            TabletDevice(
+                tablet_device_id=OTHER_DEVICE,
+                device_profile="HOUSEHOLD",
+            )
+        )
         await session.flush()
 
         facilitator = Facilitator(
@@ -70,19 +85,6 @@ async def group_universe(
                 cohort_id=cohort.id,
                 valid_from="2026-12-01",
                 is_current=True,
-            )
-        )
-        session.add(
-            TabletDevice(
-                tablet_device_id=PINNED_DEVICE,
-                device_profile="FACILITATOR",
-                group_cohort_id=GROUP_CODE,
-            )
-        )
-        session.add(
-            TabletDevice(
-                tablet_device_id=OTHER_DEVICE,
-                device_profile="HOUSEHOLD",
             )
         )
         # A second community's roll-call-only group: empty roster, no devices.
