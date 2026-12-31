@@ -245,10 +245,15 @@ class SessionDetail(BaseModel):
 
 
 class ParticipantOut(BaseModel):
-    """Coded participant — deliberately minimal (§04 privacy)."""
+    """Coded participant — deliberately minimal on the wire (§04 privacy).
+
+    `display_name` is the RESTRICTED master-roster field: server-side
+    only, admin-authenticated reads, never in the device roster manifest
+    (display_label stays code-derived), never in the WFP/M&E exports."""
 
     participant_code: str
     cohort_code: str
+    display_name: str | None = None
     preferred_language: str
     active: bool
     ivr_opt_in: bool
@@ -421,12 +426,28 @@ class CreateParticipantRequest(BaseModel):
 
     participant_code: str = Field(min_length=3, max_length=48, pattern=r"^[A-Z0-9-]+$")
     group_code: str = Field(min_length=3, max_length=32)
+    # RESTRICTED master-roster name (PRV-02): admin-side only; optional.
+    display_name: str | None = Field(default=None, max_length=120)
     preferred_language: Literal["samburu", "sw"] = "samburu"
     status: Literal["active", "inactive"] = "active"
     # OPTIONAL register PIN (§04: credentials are provisioned separately,
     # never bulk-imported). Null = no PIN; the tablet register hides the
     # PIN affordance for this participant.
     pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
+
+
+class ParticipantPatchRequest(BaseModel):
+    """Partial participant edit — master-roster fields only.
+
+    The code and cohort are the roster keys and never move; consent and
+    PIN have their own dedicated, audited endpoints. Only the fields
+    present in the body are applied. The audit row records the touched
+    FIELD NAMES, never the name value (PRV-02: no names in logs).
+    """
+
+    display_name: str | None = Field(default=None, max_length=120)
+    preferred_language: Literal["samburu", "sw"] | None = None
+    status: Literal["active", "inactive"] | None = None
 
 
 class CohortPatchRequest(BaseModel):

@@ -620,6 +620,7 @@ async def get_cohort(
             ParticipantOut(
                 participant_code=p.participant_code,
                 cohort_code=cohort.group_code,
+                display_name=p.display_name,
                 preferred_language=p.preferred_language,
                 active=p.active,
                 ivr_opt_in=p.ivr_opt_in,
@@ -890,6 +891,7 @@ async def list_participants(
         ParticipantOut(
             participant_code=p.participant_code,
             cohort_code=group_code,
+            display_name=p.display_name,
             preferred_language=p.preferred_language,
             active=p.active,
             ivr_opt_in=p.ivr_opt_in,
@@ -928,6 +930,7 @@ async def get_participant(
         participant=ParticipantOut(
             participant_code=participant.participant_code,
             cohort_code=cohort.group_code,
+            display_name=participant.display_name,
             preferred_language=participant.preferred_language,
             active=participant.active,
             ivr_opt_in=participant.ivr_opt_in,
