@@ -63,6 +63,7 @@ from app.schemas.admin_programme import (
     FacilitatorPatchRequest,
     ParticipantConsentPatchRequest,
     ParticipantOut,
+    ParticipantPatchRequest,
     ParticipantPinPatchRequest,
 )
 from app.services.audit import (
@@ -581,6 +582,7 @@ async def create_participant(
     participant = Participant(
         participant_code=body.participant_code,
         cohort_id=cohort.id,
+        display_name=body.display_name,
         preferred_language=body.preferred_language,
         active=body.status == "active",
         pin_display=body.pin,
@@ -594,6 +596,8 @@ async def create_participant(
         actor_role=principal.role,
         action=PARTICIPANT_CREATED,
         target=participant.participant_code,
+        # PRV-02: the audit row carries the group + active flag, never
+        # the master-roster name value.
         detail={"group_code": cohort.group_code, "active": participant.active},
     )
     await session.commit()
@@ -601,10 +605,76 @@ async def create_participant(
     return ParticipantOut(
         participant_code=participant.participant_code,
         cohort_code=cohort.group_code,
+        display_name=participant.display_name,
         preferred_language=participant.preferred_language,
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
         ivr_consent_at_utc=participant.ivr_consent_at_utc,
+    )
+
+
+@router.patch(
+    "/participants/{participant_code}",
+    response_model=ParticipantOut,
+    summary="Edit master-roster fields (display name, language, status; audited)",
+)
+async def patch_participant(
+    participant_code: str,
+    body: ParticipantPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ParticipantOut:
+    """Partial edit of the admin-side roster fields only.
+
+    The code and cohort are the roster keys and never move; consent and
+    PIN keep their own dedicated endpoints. Only fields PRESENT in the
+    body apply — an explicit null `display_name` clears the name (KDPA
+    minimisation on request). The audit row records the touched field
+    NAMES, never the name value (PRV-02: no names in logs).
+    """
+    participant = await session.scalar(
+        select(Participant).where(
+            Participant.participant_code == participant_code
+        )
+    )
+    if participant is None:
+        raise _missing("participant", participant_code)
+
+    provided = body.model_fields_set
+    touched: list[str] = []
+    if "display_name" in provided:
+        participant.display_name = body.display_name
+        touched.append("display_name")
+    if "preferred_language" in provided and body.preferred_language is not None:
+        participant.preferred_language = body.preferred_language
+        touched.append("preferred_language")
+    if "status" in provided and body.status is not None:
+        participant.active = body.status == "active"
+        touched.append("active")
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=PARTICIPANT_UPDATED,
+        target=participant.participant_code,
+        # Field names only — the name VALUE never enters the audit trail.
+        detail={"fields": touched},
+    )
+    await session.commit()
+    await session.refresh(participant)
+    cohort_code = await session.scalar(
+        select(Cohort.group_code).where(Cohort.id == participant.cohort_id)
+    )
+    return ParticipantOut(
+        participant_code=participant.participant_code,
+        cohort_code=cohort_code or "",
+        display_name=participant.display_name,
+        preferred_language=participant.preferred_language,
+        active=participant.active,
+        ivr_opt_in=participant.ivr_opt_in,
+        ivr_consent_at_utc=participant.ivr_consent_at_utc,
+        pin_display=participant.pin_display,
     )
 
 
@@ -655,6 +725,7 @@ async def patch_participant_ivr_consent(
     return ParticipantOut(
         participant_code=participant.participant_code,
         cohort_code=cohort_code or "",
+        display_name=participant.display_name,
         preferred_language=participant.preferred_language,
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
@@ -702,6 +773,7 @@ async def patch_participant_pin(
     return ParticipantOut(
         participant_code=participant.participant_code,
         cohort_code=cohort_code or "",
+        display_name=participant.display_name,
         preferred_language=participant.preferred_language,
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,

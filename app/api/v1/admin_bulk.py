@@ -354,10 +354,17 @@ async def bulk_participants(
             existing = await session.scalar(
                 select(Participant).where(Participant.participant_code == code)
             )
+            # Optional master-roster name (PRV-02): server-side only; the
+            # manifest and the WFP/M&E exports never read it.
+            roster_name = (
+                row.get("display_name") or row.get("full_name") or None
+            )
             if existing is not None:
                 existing.cohort_id = cohort.id
                 existing.preferred_language = row["language"] or "samburu"
                 existing.active = row["status"] == "active"
+                if roster_name is not None:
+                    existing.display_name = roster_name
                 if msisdn_hash is not None:
                     existing.msisdn_hash = msisdn_hash
                 if row.get("internal_reference"):
@@ -374,6 +381,7 @@ async def bulk_participants(
                 Participant(
                     participant_code=code,
                     cohort_id=cohort.id,
+                    display_name=roster_name,
                     preferred_language=row["language"] or "samburu",
                     active=row["status"] == "active",
                     ivr_opt_in=False,  # consent is recorded separately (§04)

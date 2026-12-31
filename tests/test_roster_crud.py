@@ -501,6 +501,8 @@ async def test_create_participant_single(
     assert body == {
         "participant_code": "PBW-TST-0002",
         "cohort_code": COHORT,
+        # RESTRICTED master-roster name (PRV-02): absent on this create.
+        "display_name": None,
         "preferred_language": "sw",
         "active": False,
         "ivr_opt_in": False,

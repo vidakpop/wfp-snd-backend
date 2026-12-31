@@ -135,13 +135,21 @@ class FacilitatorAssignment(Base):
 
 
 class Participant(Base):
-    """Coded participants — opaque codes, no names/phones by default (§04)."""
+    """Coded participants — opaque codes on the tablet; the RESTRICTED
+    master-roster name lives server-side only (PRV-02: names never sync
+    to devices, never enter the WFP/M&E exports, never appear in audit
+    details — the roster manifest keeps deriving display_label from the
+    code)."""
 
     __tablename__ = "participants"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     participant_code: Mapped[str] = mapped_column(String(48), unique=True, index=True)
     cohort_id: Mapped[str] = mapped_column(String(36), ForeignKey("cohorts.id"))
+    # Master-roster field (admin §04/PRV-02): nullable — coded-only rows
+    # stay valid; the call-out roster export is the only name-bearing
+    # artifact and is flagged for WFP/SND sign-off.
+    display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     preferred_language: Mapped[str] = mapped_column(String(16), default="samburu")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     # IVR consent is separate from registration/PIN (§04): consent only,
