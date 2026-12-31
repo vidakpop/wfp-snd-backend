@@ -126,6 +126,8 @@ async def test_cohort_detail_groups_the_delivery_spine(
     assert body["cohort"]["group_code"] == GROUP_CODE
     assert body["cohort"]["audience"] == "MIL"
     assert body["cohort"]["roster_size"] == 3
+    # participant_count = ACTIVE roster rows (2 of 3 — one is inactive).
+    assert body["cohort"]["participant_count"] == 2
     assert body["community"] == {
         "community_code": COMM_CODE,
         "display_name": "Detail Test Community",

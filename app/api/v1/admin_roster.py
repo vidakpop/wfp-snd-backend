@@ -31,7 +31,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -181,11 +181,23 @@ async def _cohort_out(session: AsyncSession, cohort: Cohort) -> CohortOut:
     assignments = await _assignments_out(session, cohort.id)
     for a in assignments:
         a.cohort_code = cohort.group_code
+    participant_count = (
+        await session.scalar(
+            select(func.count())
+            .select_from(Participant)
+            .where(
+                Participant.cohort_id == cohort.id,
+                Participant.active.is_(True),
+            )
+        )
+        or 0
+    )
     return CohortOut(
         group_code=cohort.group_code,
         cohort_name=cohort.cohort_name,
         audience=cohort.audience,
         roster_size=cohort.roster_size,
+        participant_count=participant_count,
         active=cohort.active,
         start_date=cohort.start_date,
         target_module=cohort.target_module,

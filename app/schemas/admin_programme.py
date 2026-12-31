@@ -102,7 +102,10 @@ class CohortOut(BaseModel):
     group_code: str
     cohort_name: str
     audience: str
+    # Legacy seeded/planned size — kept for existing clients; the honest
+    # group size is participant_count (active roster rows).
     roster_size: int
+    participant_count: int
     active: bool
     start_date: str | None
     target_module: str | None
@@ -148,6 +151,7 @@ class CohortListItem(BaseModel):
     community_code: str | None
     community_name: str | None
     roster_size: int
+    participant_count: int
     active: bool
     start_date: str | None
     target_module: str | None
@@ -159,9 +163,9 @@ class CohortListItem(BaseModel):
 class CohortSessionStats(BaseModel):
     """Session roll-up for one group (typed projections, honest zeros).
 
-    `attendance_rate_pct` follows KPI-02: SUM(registered) / SUM(enrolled
-    per session) — None when the enrolled size is unknown (roster_size
-    not set), never a fabricated denominator.
+    `attendance_rate_pct` is average attendance: SUM(registered) /
+    (active roster size x sessions) — None when the group has no active
+    roster to divide by, never a fabricated denominator.
     """
 
     sessions_total: int

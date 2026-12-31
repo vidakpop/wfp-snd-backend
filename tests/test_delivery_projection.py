@@ -278,7 +278,7 @@ async def test_cohort_detail_carries_session_stats(
     delivered,
 ) -> None:
     # Build a minimal cohort to read the group read model with stats.
-    from app.models import Cohort, Community
+    from app.models import Cohort, Community, Participant
 
     async with session_maker() as s:
         community = Community(
@@ -286,15 +286,26 @@ async def test_cohort_detail_carries_session_stats(
         )
         s.add(community)
         await s.flush()
-        s.add(
-            Cohort(
-                group_code=GROUP,
-                community_id=community.id,
-                audience="MIL",
-                cohort_name="Projection test group",
-                roster_size=6,
-            )
+        cohort = Cohort(
+            group_code=GROUP,
+            community_id=community.id,
+            audience="MIL",
+            cohort_name="Projection test group",
+            roster_size=6,
         )
+        s.add(cohort)
+        await s.flush()
+        # The attendance denominator is the ACTIVE roster — seed the six
+        # rows the register roll-call would have been taken against.
+        for n in range(1, 7):
+            s.add(
+                Participant(
+                    participant_code=f"{GROUP}-P{n:02d}",
+                    cohort_id=cohort.id,
+                    preferred_language="samburu",
+                    active=True,
+                )
+            )
         await s.commit()
 
     r = await client.get("/api/v1/admin/cohorts/" + GROUP, headers=admin_headers)
@@ -306,5 +317,5 @@ async def test_cohort_detail_carries_session_stats(
     assert stats["last_session_module_id"] == "MIL05"
     assert stats["registered_total"] == 5
     assert stats["guests_total"] == 1
-    # KPI-02: 5 registered / (6 enrolled x 1 session) = 83.3%
+    # Average attendance: 5 registered / (6 active roster x 1 session) = 83.3%
     assert stats["attendance_rate_pct"] == 83.3

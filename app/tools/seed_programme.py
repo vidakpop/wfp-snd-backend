@@ -6,8 +6,17 @@ ONE story:
 
   5 communities · 13 cohorts · 9 facilitators (+13 assignment-history rows)
   20 tablets (TAB-SMB-C-001…010 facilitator · TAB-SMB-H-001…010 household)
-  200 coded PBW household participants (80+50+40+30 across four rotations)
+  332 named roster participants across every cohort (80+50+40+30 PBW
+  rotations · 18+16+19+13 MIL · 17+15+14 HUSBAND · 20 archived rotation)
+  Facilitator login codes for the tablet keypad (FAC-001 → 1234 …)
+  Typed session projections + roll-call attendance for the group pages
   8 operational alerts (§13), statuses mostly open.
+
+Every active cohort carries a real roster with names (the register PINs are
+provisioned for a subset — NULL means the tablet register hides the PIN
+affordance for that participant). Sessions and attendance rows are the
+typed projections an online sync would have produced: completed modules
+behind each cohort's target, roll-call present/absent per participant.
 
 Idempotency: every entity is looked up by its natural key and INSERTed only
 if missing — safe to re-run, never duplicates.
@@ -33,6 +42,7 @@ Adaptations (schema is fixed, no new migrations):
   participants — no real phone numbers exist in demo data by construction.
 
 Usage:  .venv/bin/python -m app.tools.seed_programme
+Reset:  .venv/bin/python -m app.tools.reset_demo --yes   (wipe + reseed)
 """
 
 from __future__ import annotations
@@ -50,11 +60,13 @@ from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.models import (
     AlertRecord,
+    AttendanceRecord,
     Cohort,
     Community,
     Facilitator,
     FacilitatorAssignment,
     Participant,
+    SessionRecord,
     TabletDevice,
 )
 
@@ -262,17 +274,28 @@ _DEVICES = [
 # ---------------------------------------------------------------- facilitators
 
 _FACILITATORS = [
-    # code, display_name, languages csv, status, device, login_provisioning
-    ("FAC-001", "Grace Naserian", "samburu,sw", "active", "TAB-SMB-C-001", "tablet_only"),
-    ("FAC-002", "Peter Lemoi", "samburu,sw,en", "active", "TAB-SMB-C-002", "tablet_only"),
-    ("FAC-003", "Joyce Lenkolae", "samburu,turkana", "active", "TAB-SMB-C-003", "tablet_only"),
-    ("FAC-004", "Samuel Letipila", "samburu", "on_leave", "TAB-SMB-C-004", "suspended"),
-    ("FAC-005", "Agnes Nasieku", "samburu,sw", "active", "TAB-SMB-C-005", "tablet_only"),
-    ("FAC-006", "Michael Parsaloi", "samburu,en", "active", "TAB-SMB-C-006", "tablet_only"),
-    ("FAC-007", "Diana Lelei", "samburu,turkana", "active", "TAB-SMB-C-007", "tablet_only"),
-    ("FAC-008", "Joseph Parsantoi", "samburu,sw,en", "active", "TAB-SMB-C-008", "tablet_only"),
-    ("FAC-009", "Naomi Lekenyai", "samburu,turkana", "active", "TAB-SMB-C-009", "tablet_only"),
+    # code, display_name, languages csv, status, device, login_provisioning,
+    # tablet keypad login code
+    ("FAC-001", "Grace Naserian", "samburu,sw", "active",
+     "TAB-SMB-C-001", "tablet_only", "1234"),
+    ("FAC-002", "Peter Lemoi", "samburu,sw,en", "active",
+     "TAB-SMB-C-002", "tablet_only", "2345"),
+    ("FAC-003", "Joyce Lenkolae", "samburu,turkana", "active",
+     "TAB-SMB-C-003", "tablet_only", "3456"),
+    ("FAC-004", "Samuel Letipila", "samburu", "on_leave",
+     "TAB-SMB-C-004", "suspended", None),
+    ("FAC-005", "Agnes Nasieku", "samburu,sw", "active",
+     "TAB-SMB-C-005", "tablet_only", "4567"),
+    ("FAC-006", "Michael Parsaloi", "samburu,en", "active",
+     "TAB-SMB-C-006", "tablet_only", "5678"),
+    ("FAC-007", "Diana Lelei", "samburu,turkana", "active",
+     "TAB-SMB-C-007", "tablet_only", "6789"),
+    ("FAC-008", "Joseph Parsantoi", "samburu,sw,en", "active",
+     "TAB-SMB-C-008", "tablet_only", "7890"),
+    ("FAC-009", "Naomi Lekenyai", "samburu,turkana", "active",
+     "TAB-SMB-C-009", "tablet_only", "8901"),
 ]
+
 
 # Assignment history (§03: replacement/transfer preserved).
 # facilitator, group, valid_from, valid_to, is_current, change_note
@@ -315,18 +338,57 @@ _ASSIGNMENTS = [
 
 # ---------------------------------------------------------------- participants
 
-# The four active PBW household rotations carry the 200-participant
-# denominator (dashboard reach KPI). MIL/HUSBAND cohorts record attendance
-# as group roll-call, not coded roster entries.
+
+# Every cohort carries a real, named roster (the register is a group's roll —
+# its size IS the number of participants on it). Sizes match each cohort's
+# roster_size so the seeded universe is coherent end to end; the planned
+# GRP-ARCP-HUSB-01 rotation stays empty (active=False, roster not recruited).
 # hand: n -> (language, active, ivr_opt_in, consent "YYYY-MM-DD" | None)
 # bulk (from first_generated): language cycles by n % len(languages);
-# active unless n % 17 == 0; ivr_opt_in for the minority n % 10 in (2,5,9)
-# — 61 of 200 opted in overall, mirroring the ~60 IVR dispatch attempts.
+# active unless n % 17 == 0; ivr_opt_in for the minority n % 10 in (2,5,9).
+# names: deterministic per (audience, n) from the pools below — realistic
+# Samburu demo names, distinct from the recurring character cast.
+# pins: register PINs for the first `pin_count` rows (the tablet register
+# shows the PIN affordance only for provisioned participants).
+
+_FEMALE_FIRSTS = [
+    "Namunyak", "Nkunei", "Nasieku", "Nabulu", "Ndito",
+    "Peiyo", "Yiankini", "Nasuru", "Agnes", "Mary",
+    "Esther", "Alice", "Sarah", "Rebecca", "Naomi",
+    "Hannah", "Jane", "Ann", "Ruth", "Zipora",
+]
+_MALE_FIRSTS = [
+    "Lemoi", "Lenkolae", "Letipila", "Parsaloi", "Lelei",
+    "Parsantoi", "Lekenyai", "Lemayan", "Lolkungu", "Parsisu",
+    "Joseph", "Peter", "Samuel", "David", "John",
+    "Michael", "Simon", "Thomas", "Paul", "Jacob",
+]
+_SECOND_NAMES = [
+    "Ntapaiya", "Lekurai", "Leparmarai", "Sirono", "Parkiso",
+    "Kisio", "Lenkaya", "Ndungu", "Lentukunani", "Parsantei",
+]
+
+
+def _demo_name(audience: str, n: int) -> str:
+    """Deterministic realistic demo name, unique within a group."""
+    firsts = _FEMALE_FIRSTS if audience != "HUSBAND" else _MALE_FIRSTS
+    i = n - 1
+    first = firsts[i % len(firsts)]
+    second = _SECOND_NAMES[(i * 7) % len(_SECOND_NAMES)]
+    return f"{first} {second}"
+
+
+def _demo_pin(n: int) -> str:
+    """Deterministic 4-digit register PIN (no leading-zero ambiguity)."""
+    return f"{(241 * n + 173) % 9000 + 1000}"
+
+
 _PARTICIPANT_PLANS = [
     {
         "group_code": "GRP-SMBC-PBW-03",
         "roster": 80,
         "first_generated": 9,
+        "pin_count": 0,
         "languages": ["samburu", "samburu", "sw", "samburu", "turkana", "sw", "samburu", "samburu"],
         "hand": {
             1: ("samburu", True, True, "2026-12-22"),
@@ -343,6 +405,7 @@ _PARTICIPANT_PLANS = [
         "group_code": "GRP-SGTM-PBW-01",
         "roster": 50,
         "first_generated": 5,
+        "pin_count": 0,
         "languages": ["samburu", "sw", "samburu", "samburu", "sw"],
         "hand": {
             1: ("samburu", True, True, "2026-12-22"),
@@ -355,6 +418,7 @@ _PARTICIPANT_PLANS = [
         "group_code": "GRP-ANGN-PBW-02",
         "roster": 40,
         "first_generated": 3,
+        "pin_count": 0,
         "languages": ["samburu", "samburu", "sw", "turkana"],
         "hand": {
             1: ("samburu", True, True, "2026-12-17"),
@@ -365,17 +429,104 @@ _PARTICIPANT_PLANS = [
         "group_code": "GRP-ARCP-PBW-01",
         "roster": 30,
         "first_generated": 3,
+        "pin_count": 0,
         "languages": ["samburu", "sw", "samburu"],
         "hand": {
             1: ("samburu", True, True, "2026-12-15"),
             2: ("sw", True, False, None),
         },
     },
+    # Group-session cohorts (MIL + HUSBAND): roll-call rosters with PINs
+    # provisioned for the first rows (walkthrough 04 register).
+    {
+        "group_code": "GRP-SMBC-MIL-01",
+        "roster": 18,
+        "first_generated": 0,
+        "pin_count": 7,
+        # Register PINs kept from the walkthrough-04 register screenshot.
+        "pins": {1: "0182", 2: "0235", 3: "0417", 4: "0533", 5: "0678"},
+        "languages": ["samburu", "samburu", "sw"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-SMBC-HUSB-01",
+        "roster": 17,
+        "first_generated": 0,
+        "pin_count": 6,
+        "languages": ["samburu", "sw"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-SGTM-MIL-01",
+        "roster": 16,
+        "first_generated": 0,
+        "pin_count": 6,
+        "languages": ["samburu", "sw", "turkana"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-ANGN-HUSB-01",
+        "roster": 15,
+        "first_generated": 0,
+        "pin_count": 5,
+        "languages": ["samburu", "sw"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-BARG-MIL-01",
+        "roster": 19,
+        "first_generated": 0,
+        "pin_count": 5,
+        "languages": ["samburu", "turkana"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-BARG-HUSB-01",
+        "roster": 14,
+        "first_generated": 0,
+        "pin_count": 5,
+        "languages": ["samburu", "sw"],
+        "hand": {},
+    },
+    {
+        "group_code": "GRP-ARCP-MIL-01",
+        "roster": 13,
+        "first_generated": 0,
+        "pin_count": 5,
+        "languages": ["samburu", "sw"],
+        "hand": {},
+    },
+    # Archived rotation — historical roster stays for the delivery record.
+    {
+        "group_code": "GRP-SMBC-PBW-01",
+        "roster": 20,
+        "first_generated": 0,
+        "pin_count": 0,
+        "languages": ["samburu", "sw"],
+        "hand": {},
+    },
 ]
+
+# audience per plan group (name pool selection); mirrors the cohort rows.
+_GROUP_AUDIENCE = {
+    "GRP-SMBC-PBW-01": "PBW",
+    "GRP-SMBC-PBW-03": "PBW",
+    "GRP-SGTM-PBW-01": "PBW",
+    "GRP-ANGN-PBW-02": "PBW",
+    "GRP-ARCP-PBW-01": "PBW",
+    "GRP-SMBC-MIL-01": "MIL",
+    "GRP-SGTM-MIL-01": "MIL",
+    "GRP-BARG-MIL-01": "MIL",
+    "GRP-ARCP-MIL-01": "MIL",
+    "GRP-SMBC-HUSB-01": "HUSBAND",
+    "GRP-ANGN-HUSB-01": "HUSBAND",
+    "GRP-BARG-HUSB-01": "HUSBAND",
+}
 
 
 def _iter_participants() -> Iterator[dict]:
     for plan in _PARTICIPANT_PLANS:
+        audience = _GROUP_AUDIENCE[plan["group_code"]]
         for n in range(1, plan["roster"] + 1):
             code = f"{plan['group_code']}-P{n:02d}"
             if n in plan["hand"]:
@@ -385,13 +536,138 @@ def _iter_participants() -> Iterator[dict]:
                 is_active = n % 17 != 0
                 opt_in = n % 10 in (2, 5, 9)
                 consented_on = f"2026-12-{14 + (n % 12):02d}" if opt_in else None
+            pin = None
+            if n <= plan.get("pin_count", 0):
+                pin = plan.get("pins", {}).get(n) or _demo_pin(n)
             yield {
                 "participant_code": code,
                 "group_code": plan["group_code"],
+                "display_name": _demo_name(audience, n),
                 "preferred_language": language,
                 "active": is_active,
                 "ivr_opt_in": opt_in,
                 "consented_on": consented_on,
+                "pin": pin,
+            }
+
+
+
+# ------------------------------------------------------- sessions + attendance
+# Typed projection rows an online sync would have produced: completed
+# modules behind each cohort's target (the target itself in progress),
+# roll-call attendance for the group sessions, individual household
+# sessions for the PBW rotations. Deterministic uuids keep the seed
+# idempotent ("seed-…" keys never collide with real device uuids).
+
+_FAC_BY_GROUP = {
+    group: fac for fac, group, _vf, _vt, current, _note in _ASSIGNMENTS if current
+}
+_DEV_BY_FAC = {row[0]: row[4] for row in _FACILITATORS}
+
+
+def _module_seq(audience: str, target: str | None) -> list[str]:
+    prefix = {"MIL": "MIL", "HUSBAND": "HUSB", "PBW": "PBW"}[audience]
+    if not target or not target.startswith(prefix):
+        return []
+    try:
+        last = int(target[len(prefix):])
+    except ValueError:
+        return []
+    return [f"{prefix}{i:02d}" for i in range(1, last + 1)]
+
+
+def _session_dates(count: int) -> list[str]:
+    """Dates anchored 7 days before the demo as-of, 28 days apart."""
+    anchor = (DEMO_AS_OF + timedelta(hours=3)).date()  # EAT calendar day
+    return [
+        (anchor - timedelta(days=7 + 28 * (count - 1 - i))).isoformat()
+        for i in range(count)
+    ]
+
+
+def _iter_group_sessions() -> Iterator[dict]:
+    """Group sessions (MIL + HUSBAND active cohorts)."""
+    for row in _COHORTS:
+        group, _com, audience, _name, _start, target, _sched, _roster, active = row
+        if audience == "PBW" or not active:
+            continue
+        modules = _module_seq(audience, target)
+        if not modules:
+            continue
+        fac = _FAC_BY_GROUP.get(group)
+        dates = _session_dates(len(modules))
+        for idx, (module_id, day) in enumerate(zip(modules, dates, strict=True)):
+            finished = idx < len(modules) - 1
+            yield {
+                "session_uuid": f"seed-{group}-{module_id}",
+                "tablet_device_id": _DEV_BY_FAC.get(fac),
+                "device_profile": "FACILITATOR",
+                "delivery_mode": "GROUP",
+                "audience_track": audience,
+                "module_id": module_id,
+                "facilitator_code": fac,
+                "group_cohort_id": group,
+                "session_date_local": day,
+                "finished": finished,
+                "guests": (idx * 3 + len(group)) % 3,
+            }
+
+
+def _iter_household_sessions() -> Iterator[dict]:
+    """Individual PBW sessions: first modules for the first active rows."""
+    active_plans = {p["group_code"] for p in _PARTICIPANT_PLANS}
+    for row in _COHORTS:
+        group, _com, audience, _name, _start, target, _sched, _r, is_active = row
+        if audience != "PBW" or not is_active or group not in active_plans:
+            continue
+        roster = [
+            p for p in _iter_participants() if p["group_code"] == group and p["active"]
+        ][:6]
+        modules = _module_seq("PBW", target)[:3]
+        fac = _FAC_BY_GROUP.get(group)
+        dates = _session_dates(len(modules))
+        for p in roster:
+            for module_id, day in zip(modules, dates, strict=True):
+                n = int(p["participant_code"].rsplit("-P", 1)[1])
+                yield {
+                    "session_uuid": f"seed-{group}-{module_id}-P{n:02d}",
+                    "tablet_device_id": None,
+                    "device_profile": "HOUSEHOLD",
+                    "delivery_mode": "HOUSEHOLD",
+                    "audience_track": "PBW",
+                    "module_id": module_id,
+                    "facilitator_code": fac,
+                    "group_cohort_id": group,
+                    "participant_user_id": n,
+                    "session_date_local": day,
+                    "finished": True,
+                    "guests": 0,
+                    "roster_n": n,
+                }
+
+
+def _iter_attendance() -> Iterator[dict]:
+    """Roll-call rows for every group session (present ~85%, deterministic)."""
+    for s in _iter_group_sessions():
+        group = s["group_cohort_id"]
+        for p in _iter_participants():
+            if p["group_code"] != group:
+                continue
+            n = int(p["participant_code"].rsplit("-P", 1)[1])
+            present = (n * 7 + int(s["module_id"][-2:])) % 100 < 85
+            yield {
+                "attendance_uuid": f"seed-att-{group}-{s['module_id']}-P{n:02d}",
+                "session_uuid": s["session_uuid"],
+                "tablet_device_id": s["tablet_device_id"],
+                "group_cohort_id": group,
+                "participant_code": p["participant_code"],
+                "display_label": f"Participant {n:02d}",
+                "present": present,
+                "pin_display": p["pin"],
+                "ivr_linked": bool(p["ivr_opt_in"] and present),
+                "ivr_mobile_masked": f"07\u2022\u2022 \u2022\u2022\u2022{100 + n % 900:03d}",
+                "ivr_link_consent": p["ivr_opt_in"],
+                "recorded_at": f"{s['session_date_local']} 10:0{n % 10}:12",
             }
 
 
@@ -555,6 +831,8 @@ SEED_TABLES: dict[str, type] = {
     "facilitators": Facilitator,
     "facilitator_assignments": FacilitatorAssignment,
     "participants": Participant,
+    "session_records": SessionRecord,
+    "attendance_records": AttendanceRecord,
     "alert_records": AlertRecord,
 }
 
@@ -662,7 +940,7 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
 
     # 4) facilitators --------------------------------------------------------
     existing = set(await session.scalars(select(Facilitator.facilitator_code)))
-    for code, name, languages, status, device, provisioning in _FACILITATORS:
+    for code, name, languages, status, device, provisioning, login_code in _FACILITATORS:
         if code in existing:
             continue
         session.add(
@@ -674,6 +952,7 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
                 status=status,
                 device_id=device,
                 login_provisioning=provisioning,
+                login_code=login_code,
             )
         )
         inserted["facilitators"] += 1
@@ -721,6 +1000,7 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
             Participant(
                 participant_code=p["participant_code"],
                 cohort_id=cohort_ids[p["group_code"]],
+                display_name=p["display_name"],
                 preferred_language=p["preferred_language"],
                 active=p["active"],
                 ivr_opt_in=p["ivr_opt_in"],
@@ -729,6 +1009,7 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
                     if p["consented_on"]
                     else None
                 ),
+                pin_display=p["pin"],
                 # Synthetic stand-in hash — no real phone numbers exist by construction.
                 msisdn_hash=(
                     hashlib.sha256(f"{salt}:{p['participant_code']}".encode()).hexdigest()
@@ -739,6 +1020,128 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
             )
         )
         inserted["participants"] += 1
+    await session.flush()
+
+    # 6b) session projections + roll-call attendance ----------------------
+    existing_sessions = set(
+        await session.scalars(select(SessionRecord.session_uuid))
+    )
+    group_session_rows = list(_iter_group_sessions())
+    registered_by_session: dict[str, int] = {}
+    att_rows = list(_iter_attendance())
+    for a in att_rows:
+        if a["present"]:
+            registered_by_session[a["session_uuid"]] = (
+                registered_by_session.get(a["session_uuid"], 0) + 1
+            )
+    for s in group_session_rows:
+        if s["session_uuid"] in existing_sessions:
+            continue
+        finished = s["finished"]
+        registered = registered_by_session.get(s["session_uuid"], 0)
+        session.add(
+            SessionRecord(
+                session_uuid=s["session_uuid"],
+                tablet_device_id=s["tablet_device_id"],
+                device_profile=s["device_profile"],
+                delivery_mode=s["delivery_mode"],
+                audience_track=s["audience_track"],
+                module_id=s["module_id"],
+                content_version=ASSIGNED_CONTENT_RELEASE,
+                facilitator_code=s["facilitator_code"],
+                group_cohort_id=s["group_cohort_id"],
+                attendees_registered_count=registered,
+                attendees_guest_count=s["guests"],
+                session_date_local=s["session_date_local"],
+                started_at_local=f"{s['session_date_local']} 10:04:12",
+                ended_at_local=(
+                    f"{s['session_date_local']} 11:{32 + len(s['module_id']) % 20:02d}:05"
+                    if finished
+                    else None
+                ),
+                active_duration_sec=2700 + (len(s["module_id"]) * 137) % 1500 if finished else 812,
+                paused_duration_sec=240 if finished else None,
+                start_monotonic_ms=61_200 + len(s["session_uuid"]),
+                boot_sequence_id=2,
+                completion_status="COMPLETED" if finished else "IN_PROGRESS",
+                recap_video_completed=finished,
+                support_requested=False,
+                quiz_score_pct=72.0 + (len(s["session_uuid"]) % 240) / 10 if finished else None,
+                clock_trust_status="TRUSTED",
+                server_verified_utc=_eat(
+                    f"{s['session_date_local']}T08:45:00+03:00"
+                )
+                + timedelta(days=1),
+            )
+        )
+        inserted["session_records"] += 1
+    for s in _iter_household_sessions():
+        if s["session_uuid"] in existing_sessions:
+            continue
+        session.add(
+            SessionRecord(
+                session_uuid=s["session_uuid"],
+                tablet_device_id=s["tablet_device_id"],
+                device_profile=s["device_profile"],
+                delivery_mode=s["delivery_mode"],
+                audience_track=s["audience_track"],
+                module_id=s["module_id"],
+                content_version=ASSIGNED_CONTENT_RELEASE,
+                facilitator_code=s["facilitator_code"],
+                group_cohort_id=s["group_cohort_id"],
+                participant_user_id=s["participant_user_id"],
+                attendees_registered_count=1,
+                attendees_guest_count=0,
+                session_date_local=s["session_date_local"],
+                started_at_local=f"{s['session_date_local']} 15:12:40",
+                ended_at_local=f"{s['session_date_local']} 15:47:02",
+                active_duration_sec=1800 + (s["roster_n"] * 97) % 900,
+                paused_duration_sec=180,
+                start_monotonic_ms=45_000 + s["roster_n"] * 131,
+                boot_sequence_id=1,
+                completion_status="COMPLETED",
+                recap_video_completed=True,
+                support_requested=False,
+                quiz_score_pct=70.0 + (s["roster_n"] * 37 % 250) / 10,
+                clock_trust_status="TRUSTED",
+                server_verified_utc=_eat(
+                    f"{s['session_date_local']}T09:30:00+03:00"
+                )
+                + timedelta(days=1),
+            )
+        )
+        inserted["session_records"] += 1
+    existing_attendance = set(
+        await session.scalars(select(AttendanceRecord.attendance_uuid))
+    )
+    for a in att_rows:
+        if a["attendance_uuid"] in existing_attendance:
+            continue
+        session.add(
+            AttendanceRecord(
+                attendance_uuid=a["attendance_uuid"],
+                session_uuid=a["session_uuid"],
+                tablet_device_id=a["tablet_device_id"],
+                group_cohort_id=a["group_cohort_id"],
+                participant_code=a["participant_code"],
+                display_label=a["display_label"],
+                present=a["present"],
+                pin_display=a["pin_display"],
+                ivr_linked=a["ivr_linked"],
+                ivr_mobile_masked=a["ivr_mobile_masked"],
+                ivr_link_consent=a["ivr_link_consent"],
+                recorded_at_local=a["recorded_at"],
+                monotonic_ms=12_400 + len(a["attendance_uuid"]),
+                boot_sequence_id=2,
+                clock_trust_status="TRUSTED",
+                server_verified_utc=_eat(
+                    f"{a['recorded_at'][:10]}T08:45:00+03:00"
+                )
+                + timedelta(days=1),
+            )
+        )
+        inserted["attendance_records"] += 1
+    await session.flush()
 
     # 7) alerts --------------------------------------------------------------
     existing = set(await session.scalars(select(AlertRecord.alert_code)))
