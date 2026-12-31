@@ -85,13 +85,13 @@ def _days_since(last_sync: datetime | None, now: datetime) -> int | None:
 
 
 def _cohort_session_stats(
-    sessions: Sequence[SessionRecord], enrolled_size: int
+    sessions: Sequence[SessionRecord], active_roster: int
 ) -> CohortSessionStats:
     """Honest roll-up over the typed projection rows for one group.
 
-    attendance_rate_pct follows KPI-02 (registered / enrolled per
-    session); None when the enrolled size is unknown — never a fake
-    denominator over zero.
+    attendance_rate_pct is average attendance: total registered across
+    sessions / (active roster size x sessions) — None when the group has
+    no active roster — never a fake denominator over zero.
     """
     total = len(sessions)
     completed = sum(
@@ -102,8 +102,8 @@ def _cohort_session_stats(
     registered = sum(s.attendees_registered_count or 0 for s in sessions)
     guests = sum(s.attendees_guest_count or 0 for s in sessions)
     rate: float | None = None
-    if enrolled_size > 0 and total > 0:
-        rate = round(100 * registered / (enrolled_size * total), 1)
+    if active_roster > 0 and total > 0:
+        rate = round(100 * registered / (active_roster * total), 1)
     return CohortSessionStats(
         sessions_total=total,
         sessions_completed=completed,
@@ -415,6 +415,18 @@ async def get_community(
         )
     ).all()
     assignments = await _assignments_for_cohorts(session, [c.id for c in cohorts])
+    community_counts = dict(
+        (
+            await session.execute(
+                select(Participant.cohort_id, func.count(Participant.id))
+                .where(
+                    Participant.active.is_(True),
+                    Participant.cohort_id.in_([c.id for c in cohorts]),
+                )
+                .group_by(Participant.cohort_id)
+            )
+        ).all()
+    )
 
     devices = (
         await session.scalars(
@@ -442,6 +454,7 @@ async def get_community(
                 cohort_name=c.cohort_name,
                 audience=c.audience,
                 roster_size=c.roster_size,
+                participant_count=community_counts.get(c.id, 0),
                 active=c.active,
                 start_date=c.start_date,
                 target_module=c.target_module,
@@ -486,6 +499,22 @@ async def list_cohorts(
             .order_by(Cohort.group_code)
         )
     ).all()
+    counts = dict(
+        (
+            await session.execute(
+                select(
+                    Participant.cohort_id,
+                    func.count(Participant.id),
+                )
+                .where(Participant.active.is_(True))
+                .group_by(Participant.cohort_id)
+            )
+        ).all()
+    )
+    cohort_ids = {cohort.id for cohort, _, _ in rows}
+    active_counts = {
+        cohort_id: counts.get(cohort_id, 0) for cohort_id in cohort_ids
+    }
     return [
         CohortListItem(
             group_code=cohort.group_code,
@@ -494,6 +523,7 @@ async def list_cohorts(
             community_code=community.community_code if community else None,
             community_name=community.display_name if community else None,
             roster_size=cohort.roster_size,
+            participant_count=active_counts[cohort.id],
             active=cohort.active,
             start_date=cohort.start_date,
             target_module=cohort.target_module,
@@ -555,6 +585,17 @@ async def get_cohort(
         )
         or 0
     )
+    participants_active = (
+        await session.scalar(
+            select(func.count())
+            .select_from(Participant)
+            .where(
+                Participant.cohort_id == cohort.id,
+                Participant.active.is_(True),
+            )
+        )
+        or 0
+    )
 
     # Devices that pull this roster: pinned to the group, or hosting a
     # currently-assigned facilitator (the manifest scope, roster.py).
@@ -603,6 +644,7 @@ async def get_cohort(
             cohort_name=cohort.cohort_name,
             audience=cohort.audience,
             roster_size=cohort.roster_size,
+            participant_count=participants_active,
             active=cohort.active,
             start_date=cohort.start_date,
             target_module=cohort.target_module,
@@ -639,7 +681,7 @@ async def get_cohort(
             )
             for d in device_rows
         ],
-        sessions=_cohort_session_stats(cohort_sessions, cohort.roster_size),
+        sessions=_cohort_session_stats(cohort_sessions, participants_active),
     )
 
 

@@ -204,6 +204,8 @@ async def test_create_cohort_with_initial_assignment(
     body = r.json()
     assert body["group_code"] == COHORT_CODE
     assert body["audience"] == "MIL"
+    assert body["roster_size"] == 18
+    assert body["participant_count"] == 0  # no roster rows yet — honest size
     assert len(body["assignments"]) == 1
     assert body["assignments"][0]["facilitator_code"] == FAC_CODE
     assert body["assignments"][0]["is_current"] is True

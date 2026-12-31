@@ -35,11 +35,13 @@ from app.core.security import (
 from app.main import app
 from app.models import (
     AlertRecord,
+    AttendanceRecord,
     Cohort,
     Community,
     Facilitator,
     FacilitatorAssignment,
     Participant,
+    SessionRecord,
     TabletDevice,
 )
 from app.tools.seed_programme import SEED_TABLES, seed_programme
@@ -145,6 +147,12 @@ async def _row_counts(session: AsyncSession) -> dict[str, int]:
             select(func.count()).select_from(FacilitatorAssignment)
         ),
         "participants": await session.scalar(select(func.count()).select_from(Participant)),
+        "session_records": await session.scalar(
+            select(func.count()).select_from(SessionRecord)
+        ),
+        "attendance_records": await session.scalar(
+            select(func.count()).select_from(AttendanceRecord)
+        ),
         "alert_records": await session.scalar(select(func.count()).select_from(AlertRecord)),
     }
 
@@ -308,7 +316,7 @@ async def test_community_detail_with_cohorts_assignments_devices(
 
 
 async def test_cohorts_list_with_facilitator_join(
-    admin_client: AsyncClient, admin_headers: dict[str, str]
+    admin_client: AsyncClient, admin_headers: dict[str, str], neon: async_sessionmaker[AsyncSession]
 ) -> None:
     r = await admin_client.get("/api/v1/admin/cohorts", headers=admin_headers)
     assert r.status_code == 200
@@ -322,10 +330,23 @@ async def test_cohorts_list_with_facilitator_join(
     assert pbw03["roster_size"] == 80
     assert pbw03["facilitator_code"] == "FAC-001"
 
+    # participant_count = ACTIVE roster rows, equal to an independent SQL
+    # count (the honest group size — never the seeded roster_size fiction).
+    async with neon() as s:
+        for code in ("GRP-SMBC-PBW-03", "GRP-SMBC-MIL-01"):
+            sql_active = await s.scalar(
+                select(func.count())
+                .select_from(Participant)
+                .join(Cohort, Cohort.id == Participant.cohort_id)
+                .where(Cohort.group_code == code, Participant.active.is_(True))
+            )
+            assert by_code[code]["participant_count"] == sql_active
+
     # Planned cohort: no facilitator yet, roster not set.
     planned = by_code["GRP-ARCP-HUSB-01"]
     assert planned["facilitator_code"] is None
     assert planned["roster_size"] == 0 and planned["active"] is False
+    assert planned["participant_count"] == 0
 
     # Baragoi: FAC-007 currently leads both cohorts (multi-group rule).
     assert by_code["GRP-BARG-MIL-01"]["facilitator_code"] == "FAC-007"
@@ -456,11 +477,11 @@ async def test_device_detail_registry_facts(
 async def test_participants_list_filters_and_pagination(
     admin_client: AsyncClient, admin_headers: dict[str, str]
 ) -> None:
-    # Default limit 50 of the 200 coded participants.
+    # Default limit 50 of the 332 named participants.
     r = await admin_client.get("/api/v1/admin/participants", headers=admin_headers)
     assert r.status_code == 200
     assert len(r.json()) == 50
-    assert r.json()[0]["participant_code"] == "GRP-ANGN-PBW-02-P01"  # code ordering
+    assert r.json()[0]["participant_code"] == "GRP-ANGN-HUSB-01-P01"  # code ordering
 
     # Cohort filter: the 80-strong Maralal household rotation.
     r = await admin_client.get(
@@ -481,21 +502,22 @@ async def test_participants_list_filters_and_pagination(
     )
     assert len(r.json()) == 30
 
-    # Inactive minority: hand-authored + every 17th bulk participant → 11.
+    # Inactive minority: hand-authored + every 17th bulk participant → 15
+    # of 332 across the full named universe.
     r = await admin_client.get(
         "/api/v1/admin/participants",
         params={"active": "false", "limit": 200},
         headers=admin_headers,
     )
     assert r.status_code == 200
-    assert len(r.json()) == 11
+    assert len(r.json()) == 15
 
     # Offset walks the same ordering.
     r = await admin_client.get(
         "/api/v1/admin/participants", params={"limit": 5, "offset": 5}, headers=admin_headers
     )
     page2 = r.json()
-    assert page2[0]["participant_code"] == "GRP-ANGN-PBW-02-P06"
+    assert page2[0]["participant_code"] == "GRP-ANGN-HUSB-01-P06"
 
 
 async def test_participant_detail_privacy(
