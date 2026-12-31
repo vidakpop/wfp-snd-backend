@@ -168,6 +168,9 @@ class ParticipantOut(BaseModel):
     active: bool
     ivr_opt_in: bool
     ivr_consent_at_utc: datetime | None
+    # OPTIONAL register PIN (walkthrough 04): None = not provisioned; the
+    # tablet register hides the PIN affordance for this participant.
+    pin_display: str | None = None
 
 
 class ParticipantConsentPatchRequest(BaseModel):

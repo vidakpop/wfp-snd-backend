@@ -657,6 +657,7 @@ async def patch_participant_ivr_consent(
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
         ivr_consent_at_utc=participant.ivr_consent_at_utc,
+        pin_display=participant.pin_display,
     )
 
 
@@ -703,6 +704,7 @@ async def patch_participant_pin(
         active=participant.active,
         ivr_opt_in=participant.ivr_opt_in,
         ivr_consent_at_utc=participant.ivr_consent_at_utc,
+        pin_display=participant.pin_display,
     )
 
 

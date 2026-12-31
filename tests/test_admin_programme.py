@@ -443,6 +443,10 @@ async def test_participant_detail_privacy(
         "active",
         "ivr_opt_in",
         "ivr_consent_at_utc",
+        # OPTIONAL register PIN (walkthrough 04): the tablet register shows
+        # it beside the code; unlike msisdn_hash it is NOT private and may
+        # be None when not provisioned.
+        "pin_display",
     }
     assert "msisdn_hash" not in r.text and "password_hash" not in r.text
 

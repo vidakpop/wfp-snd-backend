@@ -554,6 +554,7 @@ async def list_participants(
             active=p.active,
             ivr_opt_in=p.ivr_opt_in,
             ivr_consent_at_utc=p.ivr_consent_at_utc,
+            pin_display=p.pin_display,
         )
         for p, group_code in rows
     ]
@@ -591,6 +592,7 @@ async def get_participant(
             active=participant.active,
             ivr_opt_in=participant.ivr_opt_in,
             ivr_consent_at_utc=participant.ivr_consent_at_utc,
+            pin_display=participant.pin_display,
         ),
         cohort=CohortRef(
             group_code=cohort.group_code,
