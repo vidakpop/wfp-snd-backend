@@ -20,7 +20,7 @@ import pytest_asyncio
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from app.core.db import get_session
 from app.core.security import create_device_token
@@ -41,7 +41,14 @@ async def session_maker():
     elif url.startswith("postgres://"):
         url = url.replace("postgres://", "postgresql+asyncpg://", 1)
     if url.startswith("postgresql"):
-        engine = create_async_engine(url, pool_pre_ping=True)
+        # Tests drive this engine across BOTH pytest-asyncio and anyio
+        # event loops (test_packages); an asyncpg connection is bound to
+        # the loop that created it, so a pooled survivor from an earlier
+        # test's loop dies mid-ping on CI (ConnectionDoesNotExistError,
+        # which anyio's runner surfaces as StopAsyncIteration). NullPool
+        # opens a fresh connection per checkout — always on the current
+        # loop — eliminating the whole cross-loop staleness class.
+        engine = create_async_engine(url, poolclass=NullPool)
     else:
         engine = create_async_engine(
             "sqlite+aiosqlite://",
