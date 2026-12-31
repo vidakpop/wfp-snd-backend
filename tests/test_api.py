@@ -212,3 +212,89 @@ async def test_row_payload_timestamps_never_overwritten(
         entity = (await s.scalars(select(SyncedEntity))).first()
         assert entity.payload["timestamp_local"] == "2027-01-04T10:00:00+03:00"
         assert entity.payload["monotonic_ms"] == 9_000_000
+
+
+async def test_sync_stale_snapshot_never_overwrites_newer(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    """Reordered cycles: an in-flight batch carrying an OLDER snapshot can
+    land AFTER a newer cycle already wrote the entity (flaky 3G). Latest
+    CONTENT wins — (boot_sequence_id, monotonic_ms) strictly older is
+    skipped; the stored newer payload survives."""
+    newer = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    entity_uuid = newer["rows"][0]["entity_uuid"]
+    newer["rows"][0]["payload"]["monotonic_ms"] = 20_000_000
+    newer["rows"][0]["payload"]["completion_status"] = "COMPLETED"
+
+    stale = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    stale["rows"][0]["entity_uuid"] = entity_uuid
+    stale["rows"][0]["payload"]["monotonic_ms"] = 9_000_000  # older
+    stale["rows"][0]["payload"]["completion_status"] = "IN_PROGRESS"
+
+    r_new = await client.post("/api/v1/sync/batch", content=gz(newer)[0], headers={
+        **device_headers, "content-encoding": "gzip", "content-type": "application/json",
+        "x-payload-sha256": gz(newer)[1], "x-contract-version": "1.0.0", "x-device-id": TEST_DEVICE,
+    })
+    assert r_new.status_code == 200 and r_new.json()["accepted"] == 1
+
+    r_stale = await client.post("/api/v1/sync/batch", content=gz(stale)[0], headers={
+        **device_headers, "content-encoding": "gzip", "content-type": "application/json",
+        "x-payload-sha256": gz(stale)[1], "x-contract-version": "1.0.0", "x-device-id": TEST_DEVICE,
+    })
+    assert r_stale.status_code == 200
+    assert r_stale.json()["deduped"] == 1  # skipped as stale, not accepted
+
+    async with session_maker() as s:
+        row = (
+            await s.execute(select(SyncedEntity).where(SyncedEntity.entity_uuid == entity_uuid))
+        ).scalar_one()
+        assert row.payload["completion_status"] == "COMPLETED"  # newer survived
+        assert row.payload["monotonic_ms"] == 20_000_000
+
+
+async def test_sync_cross_boot_monotonic_reset_orders_by_boot_first(
+    client: AsyncClient,
+    device_headers: dict,
+    session_maker: async_sessionmaker[AsyncSession],
+):
+    """monotonic_ms RESETS on reboot: a post-reboot snapshot can carry a
+    smaller monotonic_ms but a higher boot_sequence_id — it is NEWER and
+    must win over a pre-boot snapshot with a larger monotonic_ms."""
+    pre_boot = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    entity_uuid = pre_boot["rows"][0]["entity_uuid"]
+    pre_boot["rows"][0]["payload"]["monotonic_ms"] = 90_000_000
+    pre_boot["rows"][0]["payload"]["boot_sequence_id"] = 3
+    pre_boot["rows"][0]["payload"]["completion_status"] = "PAUSED"
+
+    post_boot = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
+    post_boot["rows"][0]["entity_uuid"] = entity_uuid
+    post_boot["rows"][0]["payload"]["monotonic_ms"] = 5_000  # smaller!
+    post_boot["rows"][0]["payload"]["boot_sequence_id"] = 4  # but newer boot
+    post_boot["rows"][0]["payload"]["completion_status"] = "COMPLETED"
+
+    r1 = await client.post("/api/v1/sync/batch", content=gz(pre_boot)[0], headers={
+        **device_headers,
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "x-payload-sha256": gz(pre_boot)[1],
+        "x-contract-version": "1.0.0",
+        "x-device-id": TEST_DEVICE,
+    })
+    assert r1.status_code == 200
+    r2 = await client.post("/api/v1/sync/batch", content=gz(post_boot)[0], headers={
+        **device_headers,
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "x-payload-sha256": gz(post_boot)[1],
+        "x-contract-version": "1.0.0",
+        "x-device-id": TEST_DEVICE,
+    })
+    assert r2.status_code == 200
+
+    async with session_maker() as s:
+        row = (
+            await s.execute(select(SyncedEntity).where(SyncedEntity.entity_uuid == entity_uuid))
+        ).scalar_one()
+        assert row.payload["completion_status"] == "COMPLETED"  # newer boot won
