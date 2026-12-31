@@ -318,3 +318,51 @@ async def test_pin_patch_rejects_non_digits(
         headers=admin_headers,
     )
     assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_facilitator_login_code_provisioned_via_admin(
+    client, admin_headers, session_maker, device_headers
+):
+    """The admin creates a facilitator WITH a keypad code, then rotates it.
+    The manifest always carries the current code — the tablet login key."""
+    created = await client.post(
+        "/api/v1/admin/facilitators",
+        json={
+            "facilitator_code": "FAC-RST-10",
+            "display_name": "Facilitator 10",
+            "device_id": TEST_DEVICE_ID,
+            "login_code": "4321",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+
+    manifest = (await client.get("/api/v1/roster/manifest", headers=device_headers)).json()
+    codes = {f["reference"]: f["code"] for f in manifest["facilitators"]}
+    assert codes["FAC-RST-10"] == "4321"
+
+    rotated = await client.patch(
+        "/api/v1/admin/facilitators/FAC-RST-10",
+        json={"login_code": "9999"},
+        headers=admin_headers,
+    )
+    assert rotated.status_code == 200
+
+    manifest2 = (await client.get("/api/v1/roster/manifest", headers=device_headers)).json()
+    codes2 = {f["reference"]: f["code"] for f in manifest2["facilitators"]}
+    assert codes2["FAC-RST-10"] == "9999"
+
+
+@pytest.mark.asyncio
+async def test_facilitator_login_code_rejects_non_digits(client, admin_headers):
+    bad = await client.post(
+        "/api/v1/admin/facilitators",
+        json={
+            "facilitator_code": "FAC-RST-11",
+            "display_name": "Facilitator 11",
+            "login_code": "12ab",
+        },
+        headers=admin_headers,
+    )
+    assert bad.status_code == 422

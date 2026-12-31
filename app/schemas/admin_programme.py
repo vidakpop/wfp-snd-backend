@@ -281,6 +281,10 @@ class CreateFacilitatorRequest(BaseModel):
     languages: str = Field(default="samburu", max_length=120)
     status: Literal["active", "on_leave"] = "active"
     device_id: str | None = Field(default=None, max_length=32)
+    # Numeric keypad code the facilitator types on the tablet (walkthrough 03).
+    # NULL = not provisioned; that facilitator cannot log in on a tablet until
+    # the admin sets one.
+    login_code: str | None = Field(default=None, pattern=r"^\d{4,8}$")
 
 
 class CreateCommunityRequest(BaseModel):
@@ -365,6 +369,11 @@ class FacilitatorPatchRequest(BaseModel):
     languages: str | None = Field(default=None, max_length=120)
     status: Literal["active", "on_leave"] | None = None
     staff_reference: str | None = Field(default=None, max_length=64)
+    # Tablet keypad code (walkthrough 03). Null = "not supplied" (this
+    # endpoint provisions/rotates; revoking a code entirely happens by
+    # setting the facilitator on_leave, which the tablet honours at its
+    # next roster pull).
+    login_code: str | None = Field(default=None, pattern=r"^\d{4,8}$")
 
 
 class DeleteResult(BaseModel):
