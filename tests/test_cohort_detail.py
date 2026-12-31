@@ -153,6 +153,17 @@ async def test_cohort_detail_groups_the_delivery_spine(
     device_ids = [d["tablet_device_id"] for d in body["devices"]]
     assert device_ids == [PINNED_DEVICE]
 
+    # Session stats are honest zeros before any delivery syncs.
+    assert body["sessions"] == {
+        "sessions_total": 0,
+        "sessions_completed": 0,
+        "last_session_date_local": None,
+        "last_session_module_id": None,
+        "registered_total": 0,
+        "guests_total": 0,
+        "attendance_rate_pct": None,
+    }
+
 
 @pytest.mark.asyncio
 async def test_cohort_detail_roster_paging(client, group_universe, admin_headers) -> None:
