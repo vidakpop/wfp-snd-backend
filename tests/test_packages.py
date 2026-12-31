@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.v1 import admin_content, packages
 from app.core.config import Settings
 from app.core.security import ROLE_ADMIN, create_admin_token
-from app.services.content_registry import seed_modules
+from app.services.content_registry import seed_module_games, seed_modules
 
 pytestmark = pytest.mark.anyio
 
@@ -45,6 +45,7 @@ def _patch_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 async def _seeded_modules(session_maker: async_sessionmaker[AsyncSession]):
     async with session_maker() as s:
         await seed_modules(s)
+        await seed_module_games(s)
 
 
 async def _upload_asset(client: AsyncClient, key: str = "pkg_test_audio"):
@@ -177,3 +178,109 @@ async def test_admin_token_mint_audited_and_working(client: AsyncClient):
     )
     actions = [row["action"] for row in r3.json()]
     assert "DEVICE_TOKEN_MINTED" in actions
+
+
+async def test_publish_manifest_carries_contract_game_decks(
+    client: AsyncClient, device_headers: dict[str, str]
+) -> None:
+    """The package manifest includes the module's authored decks mapped
+    onto the tablet contract: seeded empty decks stay out (the contract
+    needs cards), an authored G03 deck maps fully, and G05 skips the
+    registry gate because the deck honours the invariants."""
+    await _upload_asset(client)
+
+    # MIL01 maps G01 + G05 from the seed, both with EMPTY decks: nothing
+    # game-shaped reaches the package yet.
+    published = await _publish(client)
+    assert published["module_code"] == "MIL01"
+    latest = (
+        await client.get(
+            "/api/v1/packages/latest?profile=FACILITATOR", headers=device_headers
+        )
+    ).json()
+    assert latest["manifest"]["games"] == []
+
+    # Author the G01 deck fully (flip cards with a reveal stack).
+    games = (
+        await client.get(
+            "/api/v1/admin/modules/MIL01/games", headers=_admin_headers()
+        )
+    ).json()
+    g01_id = next(g["id"] for g in games if g["game_code"] == "G01")
+    r = await client.patch(
+        f"/api/v1/admin/modules/MIL01/games/{g01_id}",
+        headers=_admin_headers(),
+        json={
+            "deck": {
+                "instruction_audio_asset_key": "g01_prompt",
+                "mode": "flip_and_discover",
+                "skip_allowed": True,
+                "categories": [],
+                "cards": [
+                    {
+                        "key": "card_family_vision",
+                        "image_asset_key": "img_family_vision",
+                        "question_audio_asset_key": "audio_vision_question",
+                        "prompt_text_en": "What does a happy family look like?",
+                        "answer_items_en": ["Everyone eats well", "Everyone helps"],
+                    },
+                    {
+                        "key": "card_shared_meal",
+                        "image_asset_key": "img_shared_meal",
+                    },
+                ],
+            }
+        },
+    )
+    assert r.status_code == status.HTTP_200_OK, r.text
+
+    # Author the G05 deck with the invariants ON.
+    g05_id = next(g["id"] for g in games if g["game_code"] == "G05")
+    r = await client.patch(
+        f"/api/v1/admin/modules/MIL01/games/{g05_id}",
+        headers=_admin_headers(),
+        json={
+            "deck": {
+                "mode": "promise",
+                "skip_allowed": True,
+                "aggregate_only": True,
+                "categories": [],
+                "cards": [
+                    {
+                        "key": "card_water",
+                        "image_asset_key": "img_water",
+                        "action_code": "ACT_WATER",
+                    }
+                ],
+            }
+        },
+    )
+    assert r.status_code == status.HTTP_200_OK, r.text
+
+    published = await _publish(client)
+    latest = (
+        await client.get(
+            "/api/v1/packages/latest?profile=FACILITATOR", headers=device_headers
+        )
+    ).json()
+    games_out = latest["manifest"]["games"]
+    assert len(games_out) == 2
+
+    g01 = next(g for g in games_out if g["game_template"] == "G01")
+    assert g01["deck_id"] == "MIL01_G01_v1.0.0"
+    assert g01["module_id"] == "MIL01"
+    assert g01["mode"] == "flip_and_discover"
+    assert g01["cards"][0]["card_id"] == "card_family_vision"
+    assert g01["cards"][0]["image_asset"] == "img_family_vision"
+    assert g01["cards"][0]["question_audio"] == "audio_vision_question"
+    assert g01["cards"][0]["answer_items_en"] == [
+        "Everyone eats well",
+        "Everyone helps",
+    ]
+    assert g01["cards"][1]["card_id"] == "card_shared_meal"
+    assert g01["cards"][1]["order"] == 1
+
+    g05 = next(g for g in games_out if g["game_template"] == "G05")
+    assert g05["skip_allowed"] is True
+    assert g05["aggregate_only"] is True
+    assert g05["cards"][0]["action_code"] == "ACT_WATER"

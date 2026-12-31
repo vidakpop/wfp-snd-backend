@@ -42,6 +42,7 @@ from pathlib import Path, PurePosixPath
 from anyio import open_file, to_thread
 from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,7 +68,10 @@ from app.schemas.admin_content import (
     AssetOut,
     AssetUpsertRequest,
     AudienceTrack,
+    DeckCard,
+    DeckChoice,
     GameAddRequest,
+    GameDeck,
     GameOut,
     GamePatchRequest,
     LanguageAddRequest,
@@ -788,6 +792,80 @@ async def get_asset_file(
 # --------------------------------------------------------------- publish ----
 
 
+def _contract_game_deck(module_code: str, game: ModuleGame) -> dict[str, object] | None:
+    """Map one stored admin deck onto the tablet contract shape
+    (contracts/game-deck.schema.json). Media fields keep the asset KEY
+    (the registry's stable reference); the bundle packaging pipeline
+    resolves keys to per-language package paths when it fills bundle_url.
+
+    A mapped game whose deck has no cards yet is NOT a deck the engine
+    can run: the contract requires at least one card, so it stays out of
+    the package until the author fills it. The admin games page says
+    exactly that.
+    """
+    try:
+        deck = GameDeck.model_validate(game.deck or {})
+    except ValidationError:
+        return None
+    if len(deck.cards) == 0:
+        return None
+
+    template = game.game_code
+    if game.game_code == "G03":
+        template = "G03_PLATE" if deck.mode == "build_plate" else "G03_CLASSIFY"
+
+    def choice_out(choice: DeckChoice) -> dict[str, object]:
+        out: dict[str, object] = {
+            "option_id": choice.option_id,
+            "image_asset": choice.image_asset_key or "",
+        }
+        if choice.is_valid is not None:
+            out["is_valid"] = choice.is_valid
+        if choice.outcome_asset_key:
+            out["outcome_asset"] = choice.outcome_asset_key
+        if choice.outcome_audio_asset_key:
+            out["outcome_audio"] = choice.outcome_audio_asset_key
+        return out
+
+    def card_out(index: int, card: DeckCard) -> dict[str, object]:
+        out: dict[str, object] = {
+            "card_id": card.key,
+            "order": card.order if card.order is not None else index,
+            "image_asset": card.image_asset_key or "",
+        }
+        if card.question_audio_asset_key:
+            out["question_audio"] = card.question_audio_asset_key
+        if card.prompt_text_en:
+            out["prompt_text_en"] = card.prompt_text_en
+        if card.answer_items_en:
+            out["answer_items_en"] = card.answer_items_en
+        if card.classify_target is not None:
+            out["classify_target"] = card.classify_target
+        if card.explanation_audio_asset_key:
+            out["explanation_audio"] = card.explanation_audio_asset_key
+        if card.choices:
+            out["choices"] = [choice_out(c) for c in card.choices]
+        if card.action_code:
+            out["action_code"] = card.action_code
+        if card.age_band is not None:
+            out["age_band"] = card.age_band
+        return out
+
+    contract: dict[str, object] = {
+        "deck_id": f"{module_code}_{game.game_code}_v1.0.0",
+        "game_template": template,
+        "module_id": module_code,
+        "skip_allowed": deck.skip_allowed,
+        "aggregate_only": deck.aggregate_only,
+        "cards": [card_out(i, c) for i, c in enumerate(deck.cards)],
+    }
+    if deck.mode is not None:
+        contract["mode"] = deck.mode
+    if deck.child_age_band is not None:
+        contract["child_age_band"] = deck.child_age_band
+    return contract
+
+
 @router.post(
     "/modules/{module_code}/publish",
     response_model=PublishResult,
@@ -827,6 +905,21 @@ async def publish_module(
             detail=f"module {module_code!r} has no assets to publish",
         )
 
+    # Game decks travel with the package: every active mapped game whose
+    # deck carries at least one card, mapped onto the tablet contract.
+    games = (
+        await session.scalars(
+            select(ModuleGame)
+            .where(ModuleGame.module_code == module.module_code, ModuleGame.active)
+            .order_by(ModuleGame.order_in_module, ModuleGame.game_code)
+        )
+    ).all()
+    contract_decks = [
+        deck
+        for game in games
+        if (deck := _contract_game_deck(module.module_code, game)) is not None
+    ]
+
     # Canonical manifest: sorted keys, sorted assets, compact separators -
     # the same module state always hashes to the same digest.
     manifest = {
@@ -834,6 +927,7 @@ async def publish_module(
         "audience_track": module.audience_track,
         "title": module.title,
         "module_order": module.module_order,
+        "games": contract_decks,
         "assets": [
             {
                 "asset_key": a.asset_key,
@@ -918,6 +1012,23 @@ def _game_out(game: ModuleGame) -> GameOut:
     )
 
 
+def _deck_gate(game_code: str, deck: GameDeck) -> HTTPException | None:
+    """G05 Family Promise invariants (spec 5.2): skipping MUST be allowed
+    and logging MUST be aggregate-only. The tablet asserts the same on
+    load; the registry refuses to store a deck the engine would reject.
+    """
+    if game_code == "G05" and not (deck.skip_allowed and deck.aggregate_only):
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "G05 Family Promise decks must allow skipping and log "
+                "aggregate counts only. Set skip_allowed and aggregate_only "
+                "to true before saving."
+            ),
+        )
+    return None
+
+
 async def _get_game_or_404(session: AsyncSession, module: Module, game_id: str) -> ModuleGame:
     game = await session.scalar(
         select(ModuleGame).where(
@@ -966,6 +1077,9 @@ async def add_module_game(
     principal: Principal = _admin_write,
 ) -> GameOut:
     module = await _get_module_or_404(session, module_code)
+    gate = _deck_gate(body.game_code, body.deck)
+    if gate is not None:
+        raise gate
     clash = await session.scalar(
         select(ModuleGame).where(
             ModuleGame.module_code == module.module_code,
@@ -1024,6 +1138,10 @@ async def patch_module_game(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No editable fields supplied",
         )
+    if body.deck is not None:
+        gate = _deck_gate(game.game_code, body.deck)
+        if gate is not None:
+            raise gate
     changed: list[str] = []
     if body.deck is not None:
         game.deck = body.deck.model_dump()
