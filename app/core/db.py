@@ -39,7 +39,15 @@ def build_async_engine(url: str) -> AsyncEngine:
         for value in query.get(key, [])
     )
     kept = {k: v for k, v in query.items() if k not in _SSL_PARAMS}
-    clean = urlunsplit(parts._replace(query=urlencode(kept, doseq=True)))
+    # Only rebuild through urlunsplit when there are query params to strip.
+    # The urlsplit->urlunsplit round-trip mangles absolute-path SQLite
+    # development URLs (sqlite+aiosqlite:////tmp/x -> sqlite+aiosqlite://tmp/x),
+    # so a clean URL passes through verbatim.
+    clean = (
+        urlunsplit(parts._replace(query=urlencode(kept, doseq=True)))
+        if query
+        else url
+    )
 
     connect_args: dict[str, object] = {}
     if ssl_requested and clean.startswith("postgresql"):
