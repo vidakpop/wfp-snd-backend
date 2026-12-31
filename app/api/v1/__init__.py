@@ -22,6 +22,7 @@ from app.api.v1 import (
     ivr,
     packages,
     reports,
+    roster,
     sync,
 )
 
@@ -47,6 +48,7 @@ for _r in (
     admin_stubs.router,
     sync.router,
     packages.router,
+    roster.router,
     reports.router,
     ivr.router,
 ):

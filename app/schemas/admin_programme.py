@@ -179,6 +179,17 @@ class ParticipantConsentPatchRequest(BaseModel):
     consent_note: str = Field(default="", max_length=200)
 
 
+class ParticipantPinPatchRequest(BaseModel):
+    """Provision, rotate, or clear a participant's OPTIONAL register PIN.
+
+    This is the "provisioned separately" path (§04): PINs never travel
+    through bulk imports. A null pin clears it — the tablet register hides
+    the PIN affordance for that participant until one is provisioned.
+    """
+
+    pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
+
+
 class CohortRef(BaseModel):
     group_code: str
     cohort_name: str
@@ -315,6 +326,10 @@ class CreateParticipantRequest(BaseModel):
     group_code: str = Field(min_length=3, max_length=32)
     preferred_language: Literal["samburu", "sw"] = "samburu"
     status: Literal["active", "inactive"] = "active"
+    # OPTIONAL register PIN (§04: credentials are provisioned separately,
+    # never bulk-imported). Null = no PIN; the tablet register hides the
+    # PIN affordance for this participant.
+    pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
 
 
 class CohortPatchRequest(BaseModel):
