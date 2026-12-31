@@ -16,7 +16,7 @@ import hashlib
 import hmac
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -133,24 +133,41 @@ class IngestService:
         holds: one row per entity_uuid, latest snapshot wins.
         """
         if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
-            stmt = pg_insert(SyncedEntity).values(
-                entity_uuid=entity_uuid,
-                entity_table=entity_table,
-                tablet_device_id=tablet_device_id,
+            # Accepted-vs-deduped accounting needs to know whether the row is
+            # new; ON CONFLICT DO UPDATE returns a nonzero rowcount for
+            # updates too, so a duplicate batch would count as accepted.
+            # Check first, then write; the DO UPDATE branch keeps the write
+            # itself race-safe (a concurrent insert of the same uuid lands
+            # as an update, so the one-row-per-entity guarantee holds).
+            existing = await self.db.get(SyncedEntity, entity_uuid)
+            if existing is None:
+                stmt = pg_insert(SyncedEntity).values(
+                    entity_uuid=entity_uuid,
+                    entity_table=entity_table,
+                    tablet_device_id=tablet_device_id,
+                    payload=payload,
+                    server_verified_utc=verified_utc,
+                    clock_trust_status=trust_status,
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["entity_uuid"],
+                    set_={
+                        "payload": stmt.excluded.payload,
+                        "server_verified_utc": stmt.excluded.server_verified_utc,
+                        "clock_trust_status": stmt.excluded.clock_trust_status,
+                    },
+                )
+                await self.db.execute(stmt)
+                return True
+            stmt = update(SyncedEntity).where(
+                SyncedEntity.entity_uuid == entity_uuid
+            ).values(
                 payload=payload,
                 server_verified_utc=verified_utc,
                 clock_trust_status=trust_status,
             )
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["entity_uuid"],
-                set_={
-                    "payload": stmt.excluded.payload,
-                    "server_verified_utc": stmt.excluded.server_verified_utc,
-                    "clock_trust_status": stmt.excluded.clock_trust_status,
-                },
-            )
-            result = await self.db.execute(stmt)
-            return bool(result.rowcount)
+            await self.db.execute(stmt)
+            return False
         # Portable path (SQLite tests / dev): aiosqlite savepoints are unreliable
         # after a failed insert (pysqlite quirk), so upsert explicitly.
         # The production guarantee lives on the PostgreSQL ON CONFLICT branch.
