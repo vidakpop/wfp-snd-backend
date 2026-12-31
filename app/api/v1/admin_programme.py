@@ -654,6 +654,7 @@ async def list_facilitators(
             status=f.status,
             languages=[lang.strip() for lang in f.languages.split(",") if lang.strip()],
             device_id=f.device_id,
+            login_code=f.login_code,
             community_code=community.community_code if community else None,
             community_name=community.display_name if community else None,
             cohort_codes=current_cohorts.get(f.id, []),
@@ -727,6 +728,7 @@ async def get_facilitator(
                 lang.strip() for lang in facilitator.languages.split(",") if lang.strip()
             ],
             device_id=facilitator.device_id,
+            login_code=facilitator.login_code,
             community_code=community.community_code if community else None,
             community_name=community.display_name if community else None,
             cohort_codes=current_codes,

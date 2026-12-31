@@ -249,6 +249,7 @@ async def create_facilitator(
             if lang.strip()
         ],
         device_id=facilitator.device_id,
+        login_code=facilitator.login_code,
         community_code=community_code,
         community_name=community_name,
         cohort_codes=[],
@@ -478,6 +479,7 @@ async def patch_facilitator(
             lang.strip() for lang in facilitator.languages.split(",") if lang.strip()
         ],
         device_id=facilitator.device_id,
+        login_code=facilitator.login_code,
         community_code=community.community_code if community else None,
         community_name=community.display_name if community else None,
         cohort_codes=sorted(current_cohorts),
