@@ -246,6 +246,25 @@ async def test_upload_mp3_multi_chunk_and_type_derivation(
     assert Path(asset["file_uri"]).read_bytes() == MP3_BYTES
 
 
+async def test_upload_english_language_accepted(
+    client: AsyncClient,
+    session_maker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Programme English is a governed upload language: an 'en' upload
+    registers exactly like Samburu or Swahili, so review and facilitator
+    guide audio can be authored in place too."""
+    await _seed(session_maker)
+    _patch_storage(monkeypatch, tmp_path)
+
+    r = await _upload(client, asset_key="welcome_audio", language="en")
+    assert r.status_code == 201, r.text
+    asset = r.json()
+    assert asset["language"] == "en"
+    assert asset["file_uri"].endswith("welcome_audio__en.mp3")
+
+
 async def test_upload_upsert_replaces_file_and_row(
     client: AsyncClient,
     session_maker: async_sessionmaker[AsyncSession],

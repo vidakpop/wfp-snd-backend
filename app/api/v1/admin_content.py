@@ -116,7 +116,7 @@ _UPLOAD_CHUNK_BYTES = 1024 * 1024
 # multipart path validates them by hand so form input gets the same
 # honest 422s, never a silent default.
 _ASSET_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
-_LANGUAGES = ("samburu", "sw")
+_LANGUAGES = ("samburu", "sw", "en")
 _ASSET_TYPES = ("audio", "video", "image", "document")
 
 # Content types the file endpoint serves, best-effort from the stored
@@ -532,7 +532,10 @@ async def upload_asset(
     if language not in _LANGUAGES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"unsupported language {language!r}, must be 'samburu' or 'sw'",
+            detail=(
+                f"unsupported language {language!r}, "
+                f"must be one of: {', '.join(_LANGUAGES)}"
+            ),
         )
     if asset_type is None:
         # Derived from the content-type prefix; anything else is an honest 422.
