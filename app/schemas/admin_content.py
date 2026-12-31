@@ -189,42 +189,96 @@ class AssetUpsertRequest(BaseModel):
 
 # ------------------------------------------------------------ game decks ----
 
-class DeckCard(BaseModel):
-    """One card in a game deck. The five templates share this shape:
-
-    G01 Flip & Discover   image front, reveal audio/text on the back
-    G02 What Happens Next scenario audio + option cards (category = answer)
-    G03 Classification   item cards; category = Go/Grow/Glow bucket
-    G04 Who Can Help?     helper cards; multi-select, no single "correct"
-    G05 Family Promise    commitment cards the household chooses from
-
-    Keys reference module_assets (uploaded media, per language); text
-    fields are authoring metadata, never participant-facing copy that
-    programme approval hasn't cleared.
-    """
+class DeckChoice(BaseModel):
+    """One answer option on a card (G02 What Happens Next outcomes, G04
+    Who Can Help helper picks). Media fields reference module_assets by
+    asset key; the packager resolves them per language when the module
+    is published."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # Stable card key within the deck (g01_card_01, food_ugali…).
+    option_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    image_asset_key: str | None = Field(default=None, max_length=64)
+    # G04 multi-select: several helpers can be valid at once, the deck
+    # says which; never a single "correct" answer.
+    is_valid: bool | None = None
+    # G02: the choice-specific illustrated or spoken outcome.
+    outcome_asset_key: str | None = Field(default=None, max_length=64)
+    outcome_audio_asset_key: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=240)
+
+
+class DeckCard(BaseModel):
+    """One card in a game deck, the authoring mirror of the tablet
+    contract (contracts/game-deck.schema.json). The five templates share
+    this shape and read the fields their engine needs:
+
+    G01 Flip & Discover   image front; question audio + reveal stack
+    G02 What Happens Next scenario audio + choices (outcome per choice)
+    G03 Classification    item cards; classify_target = Go/Grow/Glow
+    G04 Who Can Help?     helper choices with is_valid, no single correct
+    G05 Family Promise    commitment cards, action_code per choice
+
+    Media fields reference module_assets by asset_key (per language on
+    upload); text fields are authoring metadata, never participant-facing
+    copy that programme approval hasn't cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Stable card identity across restarts (the tablet persists
+    # discovered state against it) and within the deck.
     key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    # Explicit order wins; None means the card keeps its list position.
+    order: int | None = Field(default=None, ge=0)
     # Short authoring label shown in the admin table (not tablet copy).
     label: str | None = Field(default=None, max_length=120)
     image_asset_key: str | None = Field(default=None, max_length=64)
-    audio_asset_key: str | None = Field(default=None, max_length=64)
-    # Classification bucket / answer group (G02 options, G03 buckets).
-    category: str | None = Field(default=None, max_length=64)
-    # Free-form authoring note (facilitation tip, media status…).
+    question_audio_asset_key: str | None = Field(default=None, max_length=64)
+    prompt_text_en: str | None = Field(default=None, max_length=400)
+    # Reveal stack for flip cards (design p13 reveal state).
+    answer_items_en: list[str] = Field(default_factory=list, max_length=12)
+    # G03 classify bucket; wrong choice opens a supportive explanation,
+    # never a penalty.
+    classify_target: Literal["GO", "GROW", "GLOW"] | None = None
+    explanation_audio_asset_key: str | None = Field(default=None, max_length=64)
+    choices: list[DeckChoice] = Field(default_factory=list, max_length=12)
+    # G05 household action, e.g. ACT_WATER. Selection resets immediately;
+    # prior choice never left visible.
+    action_code: str | None = Field(default=None, max_length=32, pattern=r"^[A-Z0-9_]+$")
+    # MIL05 care-plan cards filter by age band before rendering.
+    age_band: Literal["under_6m", "6_to_23m", "24m_plus"] | None = None
+    # Free-form authoring note (facilitation tip, media status...).
     note: str | None = Field(default=None, max_length=240)
 
 
 class GameDeck(BaseModel):
-    """Deck manifest for one game activity. instruction_audio_asset_key
-    plays the spoken prompt before the first card; categories list the
-    buckets a classification game sorts into (empty for free-form games)."""
+    """Deck manifest for one game activity, the authoring mirror of the
+    tablet contract. instruction_audio_asset_key plays the spoken prompt
+    before the first card; mode selects the engine behaviour for
+    templates that have more than one; categories list the buckets a
+    classification game sorts into (empty for free-form games).
+
+    G05 Family Promise decks MUST carry skip_allowed and aggregate_only
+    true (spec 5.2), the API refuses anything else."""
 
     model_config = ConfigDict(extra="forbid")
 
     instruction_audio_asset_key: str | None = Field(default=None, max_length=64)
+    mode: (
+        Literal[
+            "multiple_valid_no_correct",
+            "flip_and_discover",
+            "choose_outcome",
+            "classify_one_by_one",
+            "build_plate",
+            "multi_select_helpers",
+            "promise",
+        ]
+        | None
+    ) = None
+    child_age_band: Literal["under_6m", "6_to_23m", "24m_plus"] | None = None
+    skip_allowed: bool = False
+    aggregate_only: bool = False
     categories: list[str] = Field(default_factory=list, max_length=12)
     cards: list[DeckCard] = Field(min_length=0, max_length=60)
 

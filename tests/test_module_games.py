@@ -43,21 +43,40 @@ async def _seed(session_maker: async_sessionmaker[AsyncSession]) -> None:
 
 
 def _deck_body(**overrides: object) -> dict[str, object]:
+    """A contract-shaped deck: G03 classification cards with buckets,
+    spoken prompts and reveal stacks, plus one G02-style choice list to
+    exercise every card field the packager maps."""
     deck: dict[str, object] = {
-        "instruction_audio_asset_key": "g03_prompt_samburu",
+        "instruction_audio_asset_key": "g03_prompt",
+        "mode": "classify_one_by_one",
+        "skip_allowed": True,
         "categories": ["go", "grow", "glow"],
         "cards": [
             {
                 "key": "card_ugali",
+                "order": 0,
                 "label": "Ugali / maize",
                 "image_asset_key": "img_ugali",
-                "audio_asset_key": "audio_ugali_samburu",
-                "category": "go",
+                "question_audio_asset_key": "audio_ugali_question",
+                "prompt_text_en": "Where does ugali go?",
+                "answer_items_en": ["Go foods give energy"],
+                "classify_target": "GO",
+                "explanation_audio_asset_key": "audio_ugali_explain",
+                "note": "Approved illustration",
             },
             {
                 "key": "card_eggs",
                 "label": "Eggs",
-                "category": "grow",
+                "classify_target": "GROW",
+                "choices": [
+                    {
+                        "option_id": "opt_market",
+                        "image_asset_key": "img_market",
+                        "is_valid": True,
+                        "outcome_asset_key": "img_outcome_market",
+                        "outcome_audio_asset_key": "audio_outcome_market",
+                    }
+                ],
             },
         ],
     }
@@ -103,7 +122,11 @@ async def test_game_add_valid_and_audit(
     assert body["game_code"] == "G03"
     assert len(body["deck"]["cards"]) == 2
     assert body["deck"]["cards"][0]["key"] == "card_ugali"
+    assert body["deck"]["cards"][0]["classify_target"] == "GO"
+    assert body["deck"]["cards"][0]["question_audio_asset_key"] == "audio_ugali_question"
+    assert body["deck"]["cards"][1]["choices"][0]["option_id"] == "opt_market"
     assert body["deck"]["categories"] == ["go", "grow", "glow"]
+    assert body["deck"]["mode"] == "classify_one_by_one"
 
     async with session_maker() as s:
         rows = list(
@@ -155,6 +178,46 @@ async def test_game_add_rejections(
         f"{ADMIN_API}/modules/MIL01/games",
         headers=_admin_headers(),
         json={"game_code": "G02", "deck": _deck_body(), "surprise": 1},
+    )
+    assert res.status_code == 422
+
+
+async def test_g05_deck_gate_enforced(
+    client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
+) -> None:
+    """G05 Family Promise invariants are registry-enforced on add and
+    patch: skip must be allowed and logging aggregate-only (spec 5.2).
+    """
+    await _seed(session_maker)
+    games = (
+        await client.get(f"{ADMIN_API}/modules/MIL01/games", headers=_admin_headers())
+    ).json()
+    g05_id = next(g["id"] for g in games if g["game_code"] == "G05")
+
+    # Patch with an off-invariant deck -> 422 with the plain reason.
+    res = await client.patch(
+        f"{ADMIN_API}/modules/MIL01/games/{g05_id}",
+        headers=_admin_headers(),
+        json={"deck": _deck_body(skip_allowed=False)},
+    )
+    assert res.status_code == 422
+    assert "aggregate counts only" in res.json()["detail"]
+
+    # A deck that honours the invariants saves.
+    res = await client.patch(
+        f"{ADMIN_API}/modules/MIL01/games/{g05_id}",
+        headers=_admin_headers(),
+        json={"deck": _deck_body(skip_allowed=True, aggregate_only=True)},
+    )
+    assert res.status_code == 200
+    assert res.json()["deck"]["skip_allowed"] is True
+    assert res.json()["deck"]["aggregate_only"] is True
+
+    # Adding a G05 mapping with a violating deck -> 422 before insert.
+    res = await client.post(
+        f"{ADMIN_API}/modules/MIL04/games",
+        headers=_admin_headers(),
+        json={"game_code": "G05", "deck": _deck_body()},
     )
     assert res.status_code == 422
 
