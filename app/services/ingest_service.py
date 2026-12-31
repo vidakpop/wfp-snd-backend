@@ -31,6 +31,35 @@ from app.models import SyncBatchRecord, SyncedEntity
 from app.schemas.sync import SyncAckResponse, SyncBatch
 
 
+def _ordering(payload: dict) -> tuple[int, int] | None:
+    """The tablet-side write order: (boot_sequence_id, monotonic_ms).
+
+    monotonic_ms alone is NOT enough — it resets on reboot, so cross-boot
+    snapshots order by boot first, then monotonic time within the boot.
+    Payloads without both fields return None (no ordering information).
+    """
+    boot = payload.get("boot_sequence_id")
+    mono = payload.get("monotonic_ms")
+    if isinstance(boot, int) and isinstance(mono, int):
+        return (boot, mono)
+    return None
+
+
+def _is_stale_snapshot(stored: dict, incoming: dict) -> bool:
+    """True when the incoming snapshot is strictly OLDER than the stored one.
+
+    An in-flight batch can deliver a stale snapshot AFTER a newer cycle
+    already landed the same entity (reordered cycles over a flaky link).
+    Latest CONTENT wins — a strictly older (boot, monotonic) pair is skipped.
+    Equal pairs are identical snapshots (idempotent re-delivery: not stale).
+    """
+    a = _ordering(stored)
+    b = _ordering(incoming)
+    if a is None or b is None:
+        return False  # no ordering info: keep arrival-wins behaviour
+    return b < a
+
+
 class IngestService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
@@ -122,15 +151,23 @@ class IngestService:
         verified_utc: datetime | None,
         trust_status: str,
     ) -> bool:
-        """True if inserted, False if an existing row was UPDATED (latest wins).
+        """True if inserted, False if an existing row was UPDATED or skipped.
 
         A field tablet is the single writer of its own entities, so a resent
-        entity_uuid always carries a NEWER snapshot (attendance updated with
+        entity_uuid normally carries a NEWER snapshot (attendance updated with
         an IVR link, a session advancing blocks, guest counts). First-wins
         dedupe here froze every entity at its first sync - the reporting
         layer never saw any later state. Duplicate delivery of an IDENTICAL
         batch is still a no-op update, so A08's zero-duplicate guarantee
         holds: one row per entity_uuid, latest snapshot wins.
+
+        "Latest" is the latest CONTENT, not latest ARRIVAL: an in-flight
+        batch can deliver a stale snapshot AFTER a newer cycle already
+        landed it (reordered cycles over a flaky link). Payloads carry
+        (boot_sequence_id, monotonic_ms) — an incoming snapshot that is
+        strictly OLDER than the stored one is skipped (counted as deduped;
+        the ack stays idempotent). Payloads without ordering fields keep
+        the arrival-wins behaviour.
         """
         if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
             # Accepted-vs-deduped accounting needs to know whether the row is
@@ -159,6 +196,8 @@ class IngestService:
                 )
                 await self.db.execute(stmt)
                 return True
+            if _is_stale_snapshot(existing.payload, payload):
+                return False
             stmt = update(SyncedEntity).where(
                 SyncedEntity.entity_uuid == entity_uuid
             ).values(
@@ -173,6 +212,8 @@ class IngestService:
         # The production guarantee lives on the PostgreSQL ON CONFLICT branch.
         existing = await self.db.get(SyncedEntity, entity_uuid)
         if existing is not None:
+            if _is_stale_snapshot(existing.payload, payload):
+                return False
             existing.payload = payload
             existing.server_verified_utc = verified_utc
             existing.clock_trust_status = trust_status
