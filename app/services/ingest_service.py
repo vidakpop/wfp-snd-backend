@@ -35,7 +35,7 @@ from app.services.delivery_projection import PROJECTED_ENTITIES
 def _ordering(payload: dict) -> tuple[int, int] | None:
     """The tablet-side write order: (boot_sequence_id, monotonic_ms).
 
-    monotonic_ms alone is NOT enough — it resets on reboot, so cross-boot
+    monotonic_ms alone is NOT enough, it resets on reboot, so cross-boot
     snapshots order by boot first, then monotonic time within the boot.
     Payloads without both fields return None (no ordering information).
     """
@@ -51,7 +51,7 @@ def _is_stale_snapshot(stored: dict, incoming: dict) -> bool:
 
     An in-flight batch can deliver a stale snapshot AFTER a newer cycle
     already landed the same entity (reordered cycles over a flaky link).
-    Latest CONTENT wins — a strictly older (boot, monotonic) pair is skipped.
+    Latest CONTENT wins, a strictly older (boot, monotonic) pair is skipped.
     Equal pairs are identical snapshots (idempotent re-delivery: not stale).
     """
     a = _ordering(stored)
@@ -165,7 +165,7 @@ class IngestService:
 
         "stale" is a strictly-older snapshot that must not overwrite the
         stored one; "updated" is a newer snapshot that landed. Both count
-        as deduped in the ack — the typed projection runs for inserted
+        as deduped in the ack, the typed projection runs for inserted
         and updated rows only, so it can never regress a session or an
         attendance record to an older state.
 
@@ -180,7 +180,7 @@ class IngestService:
         "Latest" is the latest CONTENT, not latest ARRIVAL: an in-flight
         batch can deliver a stale snapshot AFTER a newer cycle already
         landed it (reordered cycles over a flaky link). Payloads carry
-        (boot_sequence_id, monotonic_ms) — an incoming snapshot that is
+        (boot_sequence_id, monotonic_ms), an incoming snapshot that is
         strictly OLDER than the stored one is skipped (counted as deduped;
         the ack stays idempotent). Payloads without ordering fields keep
         the arrival-wins behaviour.

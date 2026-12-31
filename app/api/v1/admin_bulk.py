@@ -1,9 +1,9 @@
-"""Bulk roster imports — facilitator, participant and community CSV uploads.
+"""Bulk roster imports, facilitator, participant and community CSV uploads.
 
 Contract:
 - Header contract = the portal upload templates (required columns
   validated server-side; the portal also validates client-side).
-- Per-row results: one row never blocks the file — every row is
+- Per-row results: one row never blocks the file, every row is
   reported as created/updated/error with the server's reason.
   Participant codes are upsert keys: re-importing the same file
   updates in place and creates zero duplicates. Facilitators and
@@ -11,7 +11,7 @@ Contract:
   never a silent overwrite.
 - Privacy (§04/KDPA): a `pin` column is rejected outright; IVR phone
   numbers are stored only as salted hashes, and consent (ivr_opt_in)
-  is NEVER assumed from an import — it is recorded separately.
+  is NEVER assumed from an import, it is recorded separately.
 - Writes require ROLE_ADMIN.
 """
 from __future__ import annotations
@@ -209,7 +209,7 @@ async def bulk_communities(
     principal: Principal = _admin_write,
 ) -> BulkImportResult:
     """Create-only (like facilitators): an existing community_code is a row
-    error, never an overwrite — communities anchor cohorts and devices, so
+    error, never an overwrite, communities anchor cohorts and devices, so
     an import must not silently redefine one."""
     rows = _read_rows(body.csv, _COMM_REQUIRED)
     results: list[BulkRowResult] = []
@@ -301,7 +301,7 @@ async def bulk_participants(
     if "pin" in [h.strip() for h in header_line.split(",")]:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A 'pin' column is prohibited — credentials are provisioned "
+            detail="A 'pin' column is prohibited, credentials are provisioned "
             "separately, never imported (§04)",
         )
 
@@ -350,7 +350,7 @@ async def bulk_participants(
                 ).hexdigest()
 
             # Upsert by participant_code (§04 upsert key): re-importing
-            # the same file updates in place — zero duplicates created.
+            # the same file updates in place, zero duplicates created.
             existing = await session.scalar(
                 select(Participant).where(Participant.participant_code == code)
             )

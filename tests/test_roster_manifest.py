@@ -1,4 +1,4 @@
-"""Roster manifest — the tablet's pull-and-cache contract.
+"""Roster manifest, the tablet's pull-and-cache contract.
 
 Covers the three truths the register depends on:
   1. facilitators linked to THIS device only (another tablet's facilitator
@@ -66,7 +66,7 @@ async def seeded_roster(session_maker: async_sessionmaker[AsyncSession]) -> None
             device_id=OTHER_DEVICE_ID,
         )
         # The device rows must land BEFORE the facilitators that reference
-        # them — CI's real PostgreSQL enforces the FK; SQLite does not.
+        # them. CI's real PostgreSQL enforces the FK; SQLite does not.
         session.add(TabletDevice(tablet_device_id=OTHER_DEVICE_ID, device_profile="FACILITATOR"))
         await session.flush()
         session.add_all([fac_own, fac_other])
@@ -167,7 +167,7 @@ async def test_version_gate_same_roster_answers_unchanged(client, device_headers
     ).json()
     assert same["roster_version"] == first["roster_version"]
     assert same["changed"] is False
-    # Unchanged answer carries empty collections — the client keeps its cache.
+    # Unchanged answer carries empty collections, the client keeps its cache.
     assert same["facilitators"] == []
     assert same["participants"] == []
 
@@ -212,7 +212,7 @@ async def test_manifest_updates_device_fleet_row(
     client, device_headers, seeded_roster, session_maker
 ):
     """The admin fleet page reads roster_version + last_seen off the device
-    row — the manifest pull keeps both honest."""
+    row, the manifest pull keeps both honest."""
     await client.get("/api/v1/roster/manifest", headers=device_headers)
     async with session_maker() as session:
         device = await session.get(TabletDevice, TEST_DEVICE_ID)
@@ -326,7 +326,7 @@ async def test_facilitator_login_code_provisioned_via_admin(
     client, admin_headers, session_maker, device_headers
 ):
     """The admin creates a facilitator WITH a keypad code, then rotates it.
-    The manifest always carries the current code — the tablet login key."""
+    The manifest always carries the current code, the tablet login key."""
     created = await client.post(
         "/api/v1/admin/facilitators",
         json={
@@ -374,7 +374,7 @@ async def test_facilitators_list_exposes_login_code(
     client, admin_headers, device_headers
 ):
     """The admin portal needs to SEE the code to hand it to the facilitator
-    and verify device sign-in during training — the list answers carry it."""
+    and verify device sign-in during training, the list answers carry it."""
     created = await client.post(
         "/api/v1/admin/facilitators",
         json={

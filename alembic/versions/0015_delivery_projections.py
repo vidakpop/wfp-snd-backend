@@ -1,11 +1,11 @@
-"""Typed delivery projections — session_records + attendance_records.
+"""Typed delivery projections, session_records + attendance_records.
 
 The models docstring has promised these Phase 1B normalised views since
 the start: synced_entities keeps every tablet row verbatim (idempotent
 landing zone), and these two tables are what the admin console actually
 reads (group page sessions, participant attendance history, facilitator
 session records, analytics). Keyed by the wire entity_uuid; single-writer
-latest-snapshot-wins upserts — same semantics as synced_entities.
+latest-snapshot-wins upserts, same semantics as synced_entities.
 
 Revision ID: 0015
 Revises: 0014

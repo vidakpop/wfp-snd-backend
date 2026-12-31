@@ -1,16 +1,16 @@
-"""Admin roster writes — facilitator, community, cohort, participant.
+"""Admin roster writes, facilitator, community, cohort, participant.
 
 Contract (mirrors admin_actions.py):
 - Writes require ROLE_ADMIN; ME_READONLY keeps read-only access.
 - Codes are stable identifiers: uppercase letters/digits/hyphens,
-  unique per entity (409 on duplicates — never auto-suffixed).
+  unique per entity (409 on duplicates, never auto-suffixed).
 - Assignment history is preserved: assigning a new facilitator to a
   cohort closes the previous current assignment (valid_to = the new
   valid_from) instead of overwriting it (§03 replacement/transfer).
 - Creation endpoints return the full record (201), so the portal can
   refresh without a second fetch.
 
-Deletes — interlink integrity is the hard rule:
+Deletes, interlink integrity is the hard rule:
 - NEVER a silent cascade. Every delete runs real count/link queries
   first; anything still referencing the row blocks the delete with an
   honest 422 naming the blockers (entity + count + codes). The client
@@ -23,7 +23,7 @@ Deletes — interlink integrity is the hard rule:
   PARTICIPANT_DELETED with the code in target and counts in detail) is
   the permanent ledger of what was removed.
 - Participants are pseudonymous roster rows: no FK points at them
-  (verified in the models — synced_entities references are payload JSON
+  (verified in the models, synced_entities references are payload JSON
   only), so a participant delete removes just that row.
 """
 from __future__ import annotations
@@ -90,7 +90,7 @@ _admin_write = require_admin_role(ROLE_ADMIN)
 def _conflict(entity: str, code: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
-        detail=f"{entity} code {code!r} already exists — codes must be unique",
+        detail=f"{entity} code {code!r} already exists, codes must be unique",
     )
 
 
@@ -102,12 +102,12 @@ def _missing(entity: str, code: str) -> HTTPException:
 
 
 def _blocked(kind: str, code: str, blockers: list[str]) -> HTTPException:
-    """422 naming what stops the delete — never a silent cascade."""
+    """422 naming what stops the delete, never a silent cascade."""
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         detail=(
             f"{kind} {code!r} cannot be deleted while "
-            f"{' and '.join(blockers)} still reference it — "
+            f"{' and '.join(blockers)} still reference it, "
             "delete or reassign those first (nothing was cascaded)"
         ),
     )
@@ -119,18 +119,18 @@ async def _guarded_delete(
     """Hard delete + commit; a reference that appears between the guard
     queries and the commit (Postgres race) surfaces as an honest 422,
     never a raw 500. The audit row queued on the same session rolls back
-    with the failed delete — it never describes a change that did not
+    with the failed delete, it never describes a change that did not
     happen."""
     await session.delete(obj)
     try:
         await session.commit()
-    except IntegrityError as exc:  # pragma: no cover — defensive
+    except IntegrityError as exc:  # pragma: no cover, defensive
         await session.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=(
                 f"{kind} {code!r} is still referenced by a row that appeared "
-                "during this request — refresh and retry"
+                "during this request, refresh and retry"
             ),
         ) from exc
 
@@ -524,7 +524,7 @@ async def assign_facilitator(
     if facilitator is None:
         raise _missing("facilitator", body.facilitator_code)
 
-    # Close the previous current assignment(s) — replacement history (§03).
+    # Close the previous current assignment(s), replacement history (§03).
     previous = (
         await session.scalars(
             select(FacilitatorAssignment).where(
@@ -581,7 +581,7 @@ async def create_participant(
     if existing is not None:
         raise _conflict("participant", body.participant_code)
 
-    # The cohort determines the audience — no audience field to contradict.
+    # The cohort determines the audience, no audience field to contradict.
     cohort = await session.scalar(
         select(Cohort).where(Cohort.group_code == body.group_code)
     )
@@ -640,7 +640,7 @@ async def patch_participant(
 
     The code and cohort are the roster keys and never move; consent and
     PIN keep their own dedicated endpoints. Only fields PRESENT in the
-    body apply — an explicit null `display_name` clears the name (KDPA
+    body apply, an explicit null `display_name` clears the name (KDPA
     minimisation on request). The audit row records the touched field
     NAMES, never the name value (PRV-02: no names in logs).
     """
@@ -670,7 +670,7 @@ async def patch_participant(
         actor_role=principal.role,
         action=PARTICIPANT_UPDATED,
         target=participant.participant_code,
-        # Field names only — the name VALUE never enters the audit trail.
+        # Field names only, the name VALUE never enters the audit trail.
         detail={"fields": touched},
     )
     await session.commit()
@@ -703,7 +703,7 @@ async def patch_participant_ivr_consent(
 ) -> ParticipantOut:
     """Consent is voluntary and recorded separately from registration
     (§04). Recording stamps ivr_consent_at_utc; withdrawing clears the
-    stamp — the audit row is the ledger and keeps the note."""
+    stamp, the audit row is the ledger and keeps the note."""
     participant = await session.scalar(
         select(Participant).where(
             Participant.participant_code == participant_code
@@ -758,7 +758,7 @@ async def patch_participant_pin(
     principal: Principal = _admin_write,
 ) -> ParticipantOut:
     """The §04 "provisioned separately" path: PINs never enter through bulk
-    imports — only this audited per-participant action. A null body clears
+    imports, only this audited per-participant action. A null body clears
     the PIN (the register hides the affordance for that participant)."""
     participant = await session.scalar(
         select(Participant).where(
@@ -1026,7 +1026,7 @@ async def delete_cohort(
         ).all()
     )
     # TabletDevice.group_cohort_id stores the group_code as a plain string
-    # (not an FK), so the database alone will NOT stop this dangling link —
+    # (not an FK), so the database alone will NOT stop this dangling link -
     # the guard has to.
     device_ids = sorted(
         (
@@ -1076,7 +1076,7 @@ async def delete_cohort(
     "/facilitators/{facilitator_code}",
     response_model=DeleteResult,
     summary="Delete an unassigned facilitator (422 while any assignment "
-    "row — current or historical — references it)",
+    "row, current or historical, references it)",
 )
 async def delete_facilitator(
     facilitator_code: str,
@@ -1148,7 +1148,7 @@ async def delete_participant(
         raise _missing("participant", participant_code)
 
     # Verified in the models: no FK points at participants, and
-    # synced_entities references are payload JSON only — a hard delete
+    # synced_entities references are payload JSON only, a hard delete
     # removes exactly this row. The audit row preserves the code.
     cohort_code = await session.scalar(
         select(Cohort.group_code).where(Cohort.id == participant.cohort_id)

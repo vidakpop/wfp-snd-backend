@@ -1,6 +1,6 @@
-"""Support contacts — the offline help directory (admin-controlled).
+"""Support contacts, the offline help directory (admin-controlled).
 
-Institutional service numbers the tablet dials (not participant PII —
+Institutional service numbers the tablet dials (not participant PII -
 phone stored in full). Scope validation is the critical behaviour:
 community-scoped contacts must reference a real community (422 naming
 it), global contacts reject a community_code. Writes ADMIN-only and

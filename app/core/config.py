@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     sync_rate_limit_per_minute: int = 30
 
-    # Module asset storage — VPS local disk behind the API (WFP-EP-1).
+    # Module asset storage. VPS local disk behind the API (WFP-EP-1).
     # Relative paths resolve against the process working directory; the
     # directory is created lazily at first write and must persist across
     # deploys (never point it at /tmp or an ephemeral container layer).

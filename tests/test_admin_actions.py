@@ -1,4 +1,4 @@
-"""Admin write actions — alert lifecycle, incident history, device revocation.
+"""Admin write actions, alert lifecycle, incident history, device revocation.
 
 Runs on the isolated per-test database (conftest): mutating the real Neon
 seed universe from tests would corrupt production state. Every test seeds

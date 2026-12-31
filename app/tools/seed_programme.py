@@ -1,4 +1,4 @@
-"""Programme seed — the canonical demo universe mirrored from the frontend.
+"""Programme seed, the canonical demo universe mirrored from the frontend.
 
 Source of truth: wfp-snd-admin/src/lib/demo/registry.ts (+ participants.ts,
 devices.ts, facilitators.ts, alerts.ts). The DB and the admin frontend tell
@@ -13,17 +13,17 @@ ONE story:
   8 operational alerts (§13), statuses mostly open.
 
 Every active cohort carries a real roster with names (the register PINs are
-provisioned for a subset — NULL means the tablet register hides the PIN
+provisioned for a subset. NULL means the tablet register hides the PIN
 affordance for that participant). Sessions and attendance rows are the
 typed projections an online sync would have produced: completed modules
 behind each cohort's target, roll-call present/absent per participant.
 
 Idempotency: every entity is looked up by its natural key and INSERTed only
-if missing — safe to re-run, never duplicates.
+if missing, safe to re-run, never duplicates.
 
 Re-run semantics (strictly INSERT-only, per ticket):
 - Existing rows are never updated. In particular a bare placeholder device
-  created earlier by app/tools/seed_dev.py keeps its NULL registry facts —
+  created earlier by app/tools/seed_dev.py keeps its NULL registry facts -
   backfill such rows manually if you need the full fleet story.
 - Timestamps are FIXED demo facts anchored at the registry's as-of moment
   (2026-12-28 18:00 EAT), NOT refreshed per run. Sync ages therefore drift
@@ -39,7 +39,7 @@ Adaptations (schema is fixed, no new migrations):
 - The registry's content_assigned release (v1.2.0) has no column; the
   installed release lives in active_package_version.
 - msisdn_hash is a synthetic sha256(salt:participant_code) for opted-in
-  participants — no real phone numbers exist in demo data by construction.
+  participants, no real phone numbers exist in demo data by construction.
 
 Usage:  .venv/bin/python -m app.tools.seed_programme
 Reset:  .venv/bin/python -m app.tools.reset_demo --yes   (wipe + reseed)
@@ -238,7 +238,7 @@ _DEVICES = [
     dict(id="TAB-SMB-H-002", asset="WFP-SND-0022", profile="HOUSEHOLD", community="COM-SMBC",
          custodian="GRP-SMBC-PBW-03-P05", group="GRP-SMBC-PBW-03", sync=(2, "08:55"),
          queue=1, battery=77, storage=7.0),
-    # Damaged in rotation — see the exception in the custody register.
+    # Damaged in rotation, see the exception in the custody register.
     dict(id="TAB-SMB-H-003", asset="WFP-SND-0023", profile="HOUSEHOLD", community="COM-SMBC",
          custodian="GRP-SMBC-PBW-03-P07", group="GRP-SMBC-PBW-03", sync=(1, "16:20"),
          queue=8, battery=43, storage=4.4),
@@ -252,7 +252,7 @@ _DEVICES = [
     dict(id="TAB-SMB-H-006", asset="WFP-SND-0026", profile="HOUSEHOLD", community="COM-SGTM",
          custodian="GRP-SGTM-PBW-01-P11", group="GRP-SGTM-PBW-01", sync=(13, "16:40"),
          installed="v1.1.0", queue=22, battery=55, storage=2.9),
-    # Checksum of the v1.1 package failed — retained last good version.
+    # Checksum of the v1.1 package failed, retained last good version.
     dict(id="TAB-SMB-H-007", asset="WFP-SND-0027", profile="HOUSEHOLD", community="COM-SGTM",
          custodian="GRP-SGTM-PBW-01-P12", group="GRP-SGTM-PBW-01", sync=(13, "09:30"),
          installed="v1.0.0", queue=41, battery=49, storage=2.2),
@@ -260,7 +260,7 @@ _DEVICES = [
     dict(id="TAB-SMB-H-008", asset="WFP-SND-0028", profile="HOUSEHOLD", community="COM-ANGN",
          custodian="GRP-ANGN-PBW-02-P13", group="GRP-ANGN-PBW-02", sync=(1, "11:15"),
          queue=0, battery=90, storage=8.3),
-    # Overdue return, offline since 23 Nov — battery critical at last report.
+    # Overdue return, offline since 23 Nov, battery critical at last report.
     dict(id="TAB-SMB-H-009", asset="WFP-SND-0029", profile="HOUSEHOLD", community="COM-ANGN",
          custodian="GRP-ANGN-PBW-02-P16", group="GRP-ANGN-PBW-02", sync=(35, "17:12"),
          installed="v1.1.0", roster="v2", queue=64, battery=12, storage=0.4),
@@ -323,7 +323,7 @@ _ASSIGNMENTS = [
     ("FAC-007", "GRP-BARG-HUSB-01", "2026-05-04", None, True,
      "Initial roster assignment from approved import ROST-2026-02-20."),
     ("FAC-007", "GRP-BARG-MIL-01", "2026-11-02", None, True,
-     "Second Baragoi cohort received at activation — multiple groups per "
+     "Second Baragoi cohort received at activation, multiple groups per "
      "facilitator per approved rules."),
     ("FAC-008", "GRP-ARCP-MIL-01", "2026-06-01", None, True,
      "Initial roster assignment from approved import ROST-2026-02-20."),
@@ -332,21 +332,21 @@ _ASSIGNMENTS = [
      "tablets pending delivery."),
     ("FAC-009", "GRP-SGTM-PBW-01", "2026-11-28", None, True,
      "Replacement assignment covering FAC-004 during approved leave; overlap "
-     "handover 28–30 Nov 2026."),
+     "handover 28-30 Nov 2026."),
 ]
 
 
 # ---------------------------------------------------------------- participants
 
 
-# Every cohort carries a real, named roster (the register is a group's roll —
+# Every cohort carries a real, named roster (the register is a group's roll -
 # its size IS the number of participants on it). Sizes match each cohort's
 # roster_size so the seeded universe is coherent end to end; the planned
 # GRP-ARCP-HUSB-01 rotation stays empty (active=False, roster not recruited).
 # hand: n -> (language, active, ivr_opt_in, consent "YYYY-MM-DD" | None)
 # bulk (from first_generated): language cycles by n % len(languages);
 # active unless n % 17 == 0; ivr_opt_in for the minority n % 10 in (2,5,9).
-# names: deterministic per (audience, n) from the pools below — realistic
+# names: deterministic per (audience, n) from the pools below, realistic
 # Samburu demo names, distinct from the recurring character cast.
 # pins: register PINs for the first `pin_count` rows (the tablet register
 # shows the PIN affordance only for provisioned participants).
@@ -496,7 +496,7 @@ _PARTICIPANT_PLANS = [
         "languages": ["samburu", "sw"],
         "hand": {},
     },
-    # Archived rotation — historical roster stays for the delivery record.
+    # Archived rotation, historical roster stays for the delivery record.
     {
         "group_code": "GRP-SMBC-PBW-01",
         "roster": 20,
@@ -677,13 +677,13 @@ def _iter_attendance() -> Iterator[dict]:
 # spare's staleness and failed commit, the C-004 lost-ACK, the never-connected
 # H-010, the out-of-date H-004 package, the low-attendance sample, the IVR
 # missing-consent hold and the quarantined duplicate event. Owners are staff
-# roles — never personal names. Timestamps are EAT (+03:00) demo facts.
+# roles, never personal names. Timestamps are EAT (+03:00) demo facts.
 _ALERTS = [
     dict(
         alert_code="ALT-001",
         severity="critical",
         alert_type="Device overdue for sync",
-        title="Hub spare overdue for sync — 38 days without a successful sync",
+        title="Hub spare overdue for sync, 38 days without a successful sync",
         affected_kind="device",
         affected_ref="TAB-SMB-C-010",
         recommended_action=(
@@ -718,7 +718,7 @@ _ALERTS = [
         alert_code="ALT-003",
         severity="warning",
         alert_type="Device overdue for sync",
-        title="Facilitator tablet overdue — lost commit acknowledgement (10 days)",
+        title="Facilitator tablet overdue, lost commit acknowledgement (10 days)",
         affected_kind="device",
         affected_ref="TAB-SMB-C-004",
         recommended_action=(
@@ -753,7 +753,7 @@ _ALERTS = [
         alert_code="ALT-005",
         severity="warning",
         alert_type="Content / roster out of date",
-        title="Assigned release v1.2.0 not installed — v1.1.0 with checksum mismatch",
+        title="Assigned release v1.2.0 not installed, v1.1.0 with checksum mismatch",
         affected_kind="device",
         affected_ref="TAB-SMB-H-004",
         recommended_action=(
@@ -771,13 +771,13 @@ _ALERTS = [
         alert_code="ALT-006",
         severity="warning",
         alert_type="Attendance / delivery anomaly",
-        title="MIL03 session attendance 16/18 — absence reasons not recorded",
+        title="MIL03 session attendance 16/18, absence reasons not recorded",
         affected_kind="group",
         affected_ref="GRP-SMBC-MIL-01",
         recommended_action=(
             "Ask the facilitator to record absence reasons at the next session and "
             "confirm the two absent members are well. All sessions are received via "
-            "TAB-SMB-C-001 — a recorded-data gap, not a sync gap."
+            "TAB-SMB-C-001, a recorded-data gap, not a sync gap."
         ),
         status="acknowledged",
         owner="Field lead",
@@ -789,7 +789,7 @@ _ALERTS = [
         alert_code="ALT-007",
         severity="critical",
         alert_type="IVR exception",
-        title="IVR dispatch hold — missing consent record for GRP-SGTM-MIL-01-P16",
+        title="IVR dispatch hold, missing consent record for GRP-SGTM-MIL-01-P16",
         affected_kind="ivr",
         affected_ref="IVR-MIL01-SAM-01",
         recommended_action=(
@@ -1010,7 +1010,7 @@ async def seed_programme(session: AsyncSession) -> dict[str, int]:
                     else None
                 ),
                 pin_display=p["pin"],
-                # Synthetic stand-in hash — no real phone numbers exist by construction.
+                # Synthetic stand-in hash, no real phone numbers exist by construction.
                 msisdn_hash=(
                     hashlib.sha256(f"{salt}:{p['participant_code']}".encode()).hexdigest()
                     if p["ivr_opt_in"]

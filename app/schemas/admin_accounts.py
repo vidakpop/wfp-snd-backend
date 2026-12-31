@@ -19,7 +19,7 @@ StaffStatus = Literal["active", "suspended"]
 
 
 class StaffOut(BaseModel):
-    """One staff account — no password material, ever."""
+    """One staff account, no password material, ever."""
 
     id: str
     email: str
@@ -54,7 +54,7 @@ class StaffPatchRequest(BaseModel):
 
 
 class AuditLogOut(BaseModel):
-    """One audit trail row — the /admin/audit reader shape."""
+    """One audit trail row, the /admin/audit reader shape."""
 
     id: str
     occurred_at_utc: datetime

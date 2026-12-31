@@ -1,4 +1,4 @@
-"""Roster manifest — the device-facing truth the tablet pulls and caches.
+"""Roster manifest, the device-facing truth the tablet pulls and caches.
 
 The facilitator tablet works offline for weeks (spec §6). It boots from the
 roster cached in its SQLCipher store and refreshes ONLY when the backend is
@@ -7,7 +7,7 @@ reachable AND the manifest changed (version-gated pull, §2 architecture note
 
 Contract notes (additive-only evolution, same policy as sync.py):
   - ``facilitators`` lists every facilitator linked to this tablet via
-    ``Facilitator.device_id`` — the code the facilitator types at login
+    ``Facilitator.device_id``, the code the facilitator types at login
     verifies against THIS list, offline, forever.
   - ``groups`` lists the cohorts currently assigned to those facilitators
     (``facilitator_assignments.is_current``), active only.
@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 class RosterFacilitator(BaseModel):
     """`code` is the numeric login code typed on the tablet keypad (may be
-    NULL when the admin has not provisioned one — the tablet login then
+    NULL when the admin has not provisioned one, the tablet login then
     cannot verify that facilitator). `reference` is the stable facilitator_code."""
 
     code: str | None = Field(None, examples=["1234"])
@@ -50,19 +50,19 @@ class RosterParticipant(BaseModel):
     display_label: str = Field(..., examples=["Participant 01"])
     # Roster name for the facilitator's roll-call register (encrypted at
     # rest on device; still never in exports/analytics/audit). None when
-    # the admin has not recorded one — the register falls back to the
+    # the admin has not recorded one, the register falls back to the
     # code-derived label.
     display_name: str | None = Field(None, examples=["Namunyak Ntapaiya"])
     pin: str | None = Field(None, examples=["0182"])
     # True when the admin already recorded an IVR-linked phone for this
-    # participant (consent + captured) — the register then shows Linked
+    # participant (consent + captured), the register then shows Linked
     # instead of offering the link flow again.
     ivr_linked: bool = False
     active: bool = True
 
 
 class RosterFeatures(BaseModel):
-    """Programme-level register affordances — admin-driven, never hardcoded UI."""
+    """Programme-level register affordances, admin-driven, never hardcoded UI."""
 
     participant_pins: bool = Field(
         ..., description="True when at least one participant carries a PIN"
@@ -78,7 +78,7 @@ class RosterManifest(BaseModel):
         ..., examples=["a1b2c3d4e5f6"], description="Content hash of the manifest"
     )
     changed: bool = Field(
-        ..., description="False when client_version matches — keep the cache"
+        ..., description="False when client_version matches, keep the cache"
     )
     facilitators: list[RosterFacilitator] = []
     groups: list[RosterGroup] = []

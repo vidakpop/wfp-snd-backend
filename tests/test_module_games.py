@@ -1,7 +1,7 @@
 """Module games: admin-controlled module→game mapping + deck authoring.
 
 Isolated per-test database (conftest). The approved game mapping
-(GAME_SEED_ROWS — the exact rows migration 0008 inserts everywhere)
+(GAME_SEED_ROWS, the exact rows migration 0008 inserts everywhere)
 seeds per test so list/order behaviour runs against the real structure;
 deck authoring is exercised end-to-end (add cards, patch deck, active
 toggle, unmap), plus RBAC, 404/409/422 rejections and audit rows.
@@ -254,7 +254,7 @@ async def test_seed_mapping_is_the_approved_brief(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
     """Governance: the seeded mapping matches the approved developer brief
-    v1.2 exactly — one assertion per module, so a drifting edit to
+    v1.2 exactly, one assertion per module, so a drifting edit to
     GAME_SEED_ROWS fails here loudly."""
     await _seed(session_maker)
     expected = {

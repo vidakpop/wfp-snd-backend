@@ -1,6 +1,6 @@
 """Facilitators carry the numeric code they type on the tablet keypad.
 
-The tablet login screen (walkthrough 03) is a DIGIT keypad — facilitators
+The tablet login screen (walkthrough 03) is a DIGIT keypad, facilitators
 enter a short numeric code, never "FAC-001"-style identifiers. The admin
 provisions that code per facilitator (login_code); the roster manifest
 serves it as `code` while `reference` keeps the stable facilitator_code.

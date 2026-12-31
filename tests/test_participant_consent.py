@@ -1,4 +1,4 @@
-"""Participant IVR consent — audited record/withdraw (PATCH endpoint).
+"""Participant IVR consent, audited record/withdraw (PATCH endpoint).
 
 Consent is voluntary and separate from registration (§04): recording
 stamps ivr_consent_at_utc, withdrawing clears the stamp. Every change
@@ -80,7 +80,7 @@ async def test_record_then_withdraw_consent(
     assert row["ivr_opt_in"] is False
     assert row["ivr_consent_at_utc"] is None
 
-    # Record consent — stamps the time.
+    # Record consent, stamps the time.
     record_res = await client.patch(
         f"{ADMIN_API}/participants/{code}/ivr-consent",
         headers=_admin_headers(),
@@ -91,7 +91,7 @@ async def test_record_then_withdraw_consent(
     assert body["ivr_opt_in"] is True
     assert body["ivr_consent_at_utc"] is not None
 
-    # Withdraw — the stamp clears, opt_in goes false.
+    # Withdraw, the stamp clears, opt_in goes false.
     withdraw = await client.patch(
         f"{ADMIN_API}/participants/{code}/ivr-consent",
         headers=_admin_headers(),

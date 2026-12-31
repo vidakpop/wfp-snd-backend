@@ -70,7 +70,7 @@ class GzipRequestBodyMiddleware:
 class SecurityHeadersMiddleware:
     """Hardening headers on every response (OWASP secure headers baseline).
 
-    The API serves JSON only — CSP is not applicable — but HSTS,
+    The API serves JSON only. CSP is not applicable, but HSTS,
     nosniff and frame denial apply to any HTTPS endpoint. Referrer
     policy + permissions policy close the remaining basics.
     """

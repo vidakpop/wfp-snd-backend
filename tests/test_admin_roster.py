@@ -1,4 +1,4 @@
-"""Admin roster writes — facilitator/community/cohort/assignment creation.
+"""Admin roster writes, facilitator/community/cohort/assignment creation.
 
 Runs on the isolated per-test database (conftest): creation tests never
 touch the real Neon universe.
@@ -40,7 +40,7 @@ def me_headers() -> dict[str, str]:
 async def seeded_universe(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
-    """One device, one facilitator, one community — the cohort tests build on."""
+    """One device, one facilitator, one community, the cohort tests build on."""
     async with session_maker() as session:
         session.add(
             TabletDevice(
@@ -205,7 +205,7 @@ async def test_create_cohort_with_initial_assignment(
     assert body["group_code"] == COHORT_CODE
     assert body["audience"] == "MIL"
     assert body["roster_size"] == 18
-    assert body["participant_count"] == 0  # no roster rows yet — honest size
+    assert body["participant_count"] == 0  # no roster rows yet, honest size
     assert len(body["assignments"]) == 1
     assert body["assignments"][0]["facilitator_code"] == FAC_CODE
     assert body["assignments"][0]["is_current"] is True
@@ -248,7 +248,7 @@ async def test_assign_facilitator_replaces_with_history(
             "valid_from": "2027-01-04",
         },
     )
-    # Assign a second facilitator — the first must close, not vanish.
+    # Assign a second facilitator, the first must close, not vanish.
     r = await client.post(
         f"/api/v1/admin/cohorts/{COHORT_CODE}/facilitators",
         headers=admin_headers,

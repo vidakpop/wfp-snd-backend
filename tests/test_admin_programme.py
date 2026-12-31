@@ -1,10 +1,10 @@
-"""Admin programme read API — tests against the REAL Neon database.
+"""Admin programme read API, tests against the REAL Neon database.
 
 The rest of the suite runs on an isolated per-test database (in-memory
 SQLite locally, PostgreSQL in CI). These tests deliberately target the real
 Neon instance from .env, because the ticket's contract is that the seeded
-universe (app/tools/seed_programme.py) is idempotent against — and readable
-through the admin API from — the very database the API reads. The seed runs
+universe (app/tools/seed_programme.py) is idempotent against, and readable
+through the admin API from, the very database the API reads. The seed runs
 inside the first test, so the module is self-sufficient; no schema is
 created or dropped here.
 
@@ -48,7 +48,7 @@ from app.tools.seed_programme import SEED_TABLES, seed_programme
 
 # conftest forces DATABASE_URL to sqlite for the app settings; the real Neon
 # URL is read straight from .env so the OTHER tests keep their isolated DB
-# (never point os.environ["DATABASE_URL"] at Neon here — conftest's
+# (never point os.environ["DATABASE_URL"] at Neon here, conftest's
 # session_maker fixture would then drop_all() the real database).
 
 
@@ -87,7 +87,7 @@ TEST_READONLY_EMAIL = "readonly-programme-tests@wfp-snd.local"
 async def neon() -> async_sessionmaker[AsyncSession]:
     """Session maker bound to the provisioned database (no create/drop).
 
-    Skips the whole integration suite when no .env DATABASE_URL exists —
+    Skips the whole integration suite when no .env DATABASE_URL exists -
     e.g. the CI checkout, which has a disposable Postgres for the isolated
     unit/contract tests but no Neon credentials."""
     url = _env_database_url()
@@ -331,7 +331,7 @@ async def test_cohorts_list_with_facilitator_join(
     assert pbw03["facilitator_code"] == "FAC-001"
 
     # participant_count = ACTIVE roster rows, equal to an independent SQL
-    # count (the honest group size — never the seeded roster_size fiction).
+    # count (the honest group size, never the seeded roster_size fiction).
     async with neon() as s:
         for code in ("GRP-SMBC-PBW-03", "GRP-SMBC-MIL-01"):
             sql_active = await s.scalar(
@@ -529,7 +529,7 @@ async def test_participant_detail_privacy(
     assert r.status_code == 200, r.text
     body = r.json()
 
-    # §04: participant payloads carry ONLY these fields — never msisdn_hash
+    # §04: participant payloads carry ONLY these fields, never msisdn_hash
     # or surrogate ids. display_name is the admin-side roster name (never
     # on the tablet manifest); it may be None when not recorded.
     participant = body["participant"]

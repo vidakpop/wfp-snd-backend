@@ -1,4 +1,4 @@
-"""Excel export endpoints — real workbooks on the isolated database."""
+"""Excel export endpoints, real workbooks on the isolated database."""
 from __future__ import annotations
 
 import io
@@ -67,7 +67,7 @@ async def test_wfp_simplified_workbook(client, seeded, admin_headers) -> None:
     log = wb["Participant log"]
     codes = [log.cell(row=row, column=1).value for row in range(3, log.max_row + 1)]
     assert PART in codes
-    # Codes only — no PII columns in the header row.
+    # Codes only, no PII columns in the header row.
     header = [log.cell(row=2, column=c).value for c in range(1, log.max_column + 1)]
     assert "pin" not in [str(h).lower() for h in header]
     assert not any("phone" in str(h).lower() for h in header)

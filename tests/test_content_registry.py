@@ -1,7 +1,7 @@
 """Content registry: module/asset admin CRUD, MIL06 gate, publish flow.
 
-Isolated per-test database (conftest) — no Neon mutation. The canonical
-24-module seed (app/services/content_registry.MODULE_SEED_ROWS — the exact
+Isolated per-test database (conftest), no Neon mutation. The canonical
+24-module seed (app/services/content_registry.MODULE_SEED_ROWS, the exact
 rows migration 0007 inserts into every environment) is applied per test,
 so list/filter/gate behaviour runs against the real registry shape. The
 approved titles are also asserted verbatim here: content governance means
@@ -132,7 +132,7 @@ async def test_modules_list_seeded_registry_and_audience_filter(
     assert len(rows) == 24
 
     # Deterministic order (audience_track, module_order) + the approved
-    # curriculum verbatim — codes, audiences, orders and titles.
+    # curriculum verbatim, codes, audiences, orders and titles.
     got = [
         (row["module_code"], row["audience_track"], row["module_order"], row["title"])
         for row in rows
@@ -478,7 +478,7 @@ async def test_asset_upsert_validation_delete_and_audit(
     sw_asset = r.json()
     assert sw_asset["id"] != asset["id"]
 
-    # sha256 must be a 64-char lowercase hex digest — no exceptions.
+    # sha256 must be a 64-char lowercase hex digest, no exceptions.
     for bad_sha in ("abcd", "z" * 64, "A" * 64, SHA_A[:63]):
         r = await client.post(
             f"{ADMIN_API}/modules/MIL01/assets",
@@ -603,7 +603,7 @@ async def test_publish_happy_path_creates_content_package(
         assert package.manifest_sha256 == body["manifest_sha256"]
         assert package.approval_status == "published"
         assert package.publishable is True
-        # No fabricated bundle URLs — the packaging pipeline fills this.
+        # No fabricated bundle URLs, the packaging pipeline fills this.
         assert package.bundle_url is None
         module = await s.get(Module, "MIL01")
         assert module is not None

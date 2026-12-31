@@ -46,8 +46,8 @@ async def session_maker():
         # the loop that created it, so a pooled survivor from an earlier
         # test's loop dies mid-ping on CI (ConnectionDoesNotExistError,
         # which anyio's runner surfaces as StopAsyncIteration). NullPool
-        # opens a fresh connection per checkout — always on the current
-        # loop — eliminating the whole cross-loop staleness class.
+        # opens a fresh connection per checkout, always on the current
+        # loop, eliminating the whole cross-loop staleness class.
         engine = create_async_engine(url, poolclass=NullPool)
     else:
         engine = create_async_engine(

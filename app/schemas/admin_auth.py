@@ -1,7 +1,7 @@
 """Pydantic v2 request/response models for the admin auth API.
 
 Login is a two-shaped response: a plain token when the account has no MFA,
-or an MFA challenge token when it does — hence the union response model on
+or an MFA challenge token when it does, hence the union response model on
 POST /login in app/api/v1/admin_auth.py.
 """
 
@@ -51,7 +51,7 @@ class MfaRequiredResponse(BaseModel):
 
 
 class MfaEnrollResponse(BaseModel):
-    """TOTP secret + otpauth:// URI (QR payload) — secret stored, NOT yet enabled."""
+    """TOTP secret + otpauth:// URI (QR payload), secret stored, NOT yet enabled."""
 
     secret: str
     otpauth_uri: str

@@ -176,12 +176,12 @@ async def test_payload_sha_mismatch_rejected(client: AsyncClient, device_headers
 
 
 async def test_phase_1b_stubs_are_honest(client: AsyncClient, device_headers: dict):
-    """Excel exports and package delivery are now REAL (auth-guarded) — usb
+    """Excel exports and package delivery are now REAL (auth-guarded), usb
     upload remains an honest 501 stub until its sprint lands."""
     r = await client.get("/api/v1/reports/wfp-simplified.xlsx")
     assert r.status_code == 401  # real endpoint: auth required, not a stub
     # packages/latest is REAL now (A09 delivery): auth-gated, and an empty
-    # registry answers 404 — never a fabricated package. USB stays a stub.
+    # registry answers 404, never a fabricated package. USB stays a stub.
     r = await client.get("/api/v1/packages/latest")
     assert r.status_code == 401  # real endpoint: device auth required
     r = await client.get("/api/v1/packages/latest?profile=FACILITATOR", headers=device_headers)
@@ -221,7 +221,7 @@ async def test_sync_stale_snapshot_never_overwrites_newer(
 ):
     """Reordered cycles: an in-flight batch carrying an OLDER snapshot can
     land AFTER a newer cycle already wrote the entity (flaky 3G). Latest
-    CONTENT wins — (boot_sequence_id, monotonic_ms) strictly older is
+    CONTENT wins, (boot_sequence_id, monotonic_ms) strictly older is
     skipped; the stored newer payload survives."""
     newer = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
     entity_uuid = newer["rows"][0]["entity_uuid"]
@@ -260,7 +260,7 @@ async def test_sync_cross_boot_monotonic_reset_orders_by_boot_first(
     session_maker: async_sessionmaker[AsyncSession],
 ):
     """monotonic_ms RESETS on reboot: a post-reboot snapshot can carry a
-    smaller monotonic_ms but a higher boot_sequence_id — it is NEWER and
+    smaller monotonic_ms but a higher boot_sequence_id, it is NEWER and
     must win over a pre-boot snapshot with a larger monotonic_ms."""
     pre_boot = make_batch(rows=1, batch_uuid=str(uuid.uuid4()))
     entity_uuid = pre_boot["rows"][0]["entity_uuid"]

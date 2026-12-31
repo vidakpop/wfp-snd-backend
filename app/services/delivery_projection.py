@@ -1,20 +1,20 @@
-"""Typed delivery projections — the admin read side of tablet sync.
+"""Typed delivery projections, the admin read side of tablet sync.
 
 synced_entities is the idempotent landing zone (every tablet row verbatim,
 JSON payload, single-writer latest-snapshot-wins). The admin console
 cannot report off raw JSON: these projections normalise the two wire
-tables the console reads — `sessions` → SessionRecord, `attendance_records`
-→ AttendanceRecord — inside the SAME transaction as the landing write.
+tables the console reads, `sessions` → SessionRecord, `attendance_records`
+→ AttendanceRecord, inside the SAME transaction as the landing write.
 
 Rules (mirroring ingest semantics, spec §7.3 / §9.1):
 - Keyed by the wire entity_uuid; an upsert never duplicates a row.
 - Latest CONTENT wins: the ingest caller only invokes the projection for
-  inserted or updated snapshots — strictly-older snapshots are skipped
+  inserted or updated snapshots, strictly-older snapshots are skipped
   upstream, so the projection can never regress.
 - Tolerant extraction: the wire shapes evolve additively; absent or
   wrongly-typed fields project to NULL. The ingest validates the envelope
   (timestamp/monotonic/boot); the projection trusts payload keys.
-- Raw PII policy (§04): attendance carries only the masked IVR mobile —
+- Raw PII policy (§04): attendance carries only the masked IVR mobile -
   `ivr_mobile_local` is stripped on the tablet before it ever syncs, and
   this projection never looks for it.
 """
@@ -94,7 +94,7 @@ def attendance_fields(payload: dict) -> dict[str, Any]:
     """Column values for an AttendanceRecord from a wire payload.
 
     `session_uuid` is the join key (NOT NULL): the wire always carries it;
-    a malformed payload without it projects to "" — visible as a broken
+    a malformed payload without it projects to "", visible as a broken
     join rather than a silent drop.
     """
     return {

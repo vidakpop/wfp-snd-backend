@@ -1,4 +1,4 @@
-"""Legacy admin stub — device provisioning lands in its own sprint.
+"""Legacy admin stub, device provisioning lands in its own sprint.
 Revocation moved to app/api/v1/admin_actions.py (implemented)."""
 from __future__ import annotations
 

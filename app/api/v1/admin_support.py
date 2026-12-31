@@ -1,4 +1,4 @@
-"""Admin support-contacts API — the offline help directory.
+"""Admin support-contacts API, the offline help directory.
 
 The official service numbers the tablet surfaces for help and referrals
 (CHP, clinic, safeguarding, SND office). Institutional contacts, not
@@ -7,7 +7,7 @@ it. Reads open to both admin roles; writes ADMIN-only, all audited
 (SUPPORT_CONTACT_ADDED / UPDATED / REMOVED). Scope is programme-wide
 (global) or one community; community-scoped rows must reference a real
 community (the API 422s naming the unknown code, never silently
-de-scoping). Retire via status=inactive; delete is allowed — the
+de-scoping). Retire via status=inactive; delete is allowed, the
 directory is operational data, not a ledger.
 """
 from __future__ import annotations
@@ -81,7 +81,7 @@ async def _validate_scope(
     elif community_code:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A global contact cannot be scoped to a community — drop community_code.",
+            detail="A global contact cannot be scoped to a community, drop community_code.",
         )
 
 

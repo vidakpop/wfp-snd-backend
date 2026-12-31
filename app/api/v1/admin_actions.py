@@ -1,4 +1,4 @@
-"""Admin write actions — alert lifecycle and device revocation.
+"""Admin write actions, alert lifecycle and device revocation.
 
 Contract:
 - ME_READONLY keeps full READ access (admin_programme.py) but never
@@ -6,7 +6,7 @@ Contract:
 - Alert actions are idempotent where re-clicking must be safe
   (acknowledged twice, resolved twice) and conflict only where the
   transition is meaningless (acknowledging a resolved alert → 409).
-- Every state change appends an alert_events row — the incident
+- Every state change appends an alert_events row, the incident
   history the portal renders on the alert detail page.
 - Revocation is reversible until the tablet's next server contact
   (401_REVOKED); restore is the undo path for mistaken revokes.
@@ -130,7 +130,7 @@ async def acknowledge_alert(
     if alert.status == "resolved":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"alert {alert_code!r} is resolved — acknowledge is not applicable",
+            detail=f"alert {alert_code!r} is resolved, acknowledge is not applicable",
         )
     owner = (body.owner.strip() if body and body.owner else None) or None
     if alert.status != "acknowledged":
@@ -147,7 +147,7 @@ async def acknowledge_alert(
         )
         try:
             await session.commit()
-        except IntegrityError:  # pragma: no cover — defensive
+        except IntegrityError:  # pragma: no cover, defensive
             await session.rollback()
             raise
     else:
@@ -188,7 +188,7 @@ async def resolve_alert(
         )
         await session.commit()
     elif changed_note:
-        # Idempotent re-resolve updating the note — no extra lifecycle event.
+        # Idempotent re-resolve updating the note, no extra lifecycle event.
         alert.resolution_note = note
         await session.commit()
     await session.refresh(alert)
@@ -244,7 +244,7 @@ async def mint_device_token(
 ) -> dict[str, str]:
     """Provisioning step: the per-device JWT the tablet presents to every
     /api/v1 call (sync, device-check, packages). Minted once per tablet,
-    shown once, audited — the admin pastes it into the tablet's provisioning
+    shown once, audited, the admin pastes it into the tablet's provisioning
     profile during setup. Re-minting is a rotation: the previous token
     keeps working until its exp (tokens are stateless); revoke the device
     to cut off access immediately."""

@@ -2,11 +2,11 @@
 """module screens: the session-flow screen registry (admin-visible)
 
 Additive-only: one new table seeded from the approved mobile manifest
-structure (src/fixtures/mil/v1 manifest — the tablet contract; 47
+structure (src/fixtures/mil/v1 manifest, the tablet contract; 47
 blocks across the six MIL modules). Each block declares its slots with
 the canonical asset_key convention: <field>_<block_id> (e.g.
 video_file_m1_b4). Husbands/PBW modules seed when their manifests land.
-Coverage is computed live against module_assets — never stored.
+Coverage is computed live against module_assets, never stored.
 
 Revision ID: 0011
 Revises: 0010

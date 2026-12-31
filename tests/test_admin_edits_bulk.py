@@ -1,6 +1,6 @@
 """Community edit/archive, device assignment, bulk CSV imports.
 
-Isolated per-test database (conftest) — no Neon mutation.
+Isolated per-test database (conftest), no Neon mutation.
 """
 from __future__ import annotations
 
@@ -253,7 +253,7 @@ async def test_bulk_participant_phone_hashed_no_consent(
 async def test_bulk_participants_reimport_upserts(
     client, seeded, admin_headers
 ) -> None:
-    """Re-importing the same file updates in place — zero duplicates."""
+    """Re-importing the same file updates in place, zero duplicates."""
     first = await client.post(
         "/api/v1/admin/participants/bulk", headers=admin_headers, json={"csv": PART_CSV}
     )

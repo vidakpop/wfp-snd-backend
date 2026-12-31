@@ -1,6 +1,6 @@
 """support contacts: offline help directory (admin-controlled)
 
-Additive-only: one new table. No seeds — contacts are authored by
+Additive-only: one new table. No seeds, contacts are authored by
 programme admins (CHP, clinic, safeguarding, SND office numbers are
 operational data, not curriculum). The tablet's help affordance dials
 these numbers; the phone is stored in full because these are

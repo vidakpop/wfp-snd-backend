@@ -1,10 +1,10 @@
-"""Restricted master-roster names (PRV-02) — the participant display_name.
+"""Restricted master-roster names (PRV-02), the participant display_name.
 
 Server-side only, everywhere the guarantee matters:
   - admin create / list / detail / patch carry the name (auth'd staff),
   - bulk import accepts an optional full_name / display_name column,
   - the DEVICE ROSTER MANIFEST carries it for the facilitator's
-    roll-call register (encrypted at rest on device — the register must
+    roll-call register (encrypted at rest on device, the register must
     show who is who; still NEVER in exports/analytics/audit),
   - the WFP/M&E participants export stays codes-only,
   - the audit trail records touched field names, never the name value.
@@ -49,7 +49,7 @@ PART_CODE = "GRP-NAM-01-P01"
 
 @pytest_asyncio.fixture
 async def roster_with_group(session_maker: async_sessionmaker[AsyncSession]) -> None:
-    """Device → facilitator (current) → cohort — the manifest scope."""
+    """Device → facilitator (current) → cohort, the manifest scope."""
     async with session_maker() as session:
         # conftest seeds TEST_DEVICE_ID for the isolated suite already.
         if await session.get(TabletDevice, TEST_DEVICE_ID) is None:

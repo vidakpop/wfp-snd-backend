@@ -2,7 +2,7 @@
 
 Test admins are created directly in the DB (Argon2id hash of a known test
 password, ROLE_ADMIN or ME_READONLY) under unique test_auth_* emails and
-are deleted in finally blocks — no test rows are left behind.
+are deleted in finally blocks, no test rows are left behind.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Per-entity roster exports — one-sheet workbooks for the portal buttons.
+"""Per-entity roster exports, one-sheet workbooks for the portal buttons.
 
 Same access rule as reports.py: both admin roles may download (WFP
 receives reviewed aggregates; ME_READONLY is the research/monitoring
@@ -6,7 +6,7 @@ read role). Each endpoint renders one sheet over the live database and
 audits EXPORT_GENERATED with the artifact in target and the entity in
 detail (reports.py pattern).
 
-Privacy (§04/KDPA): participants appear as opaque codes only — names,
+Privacy (§04/KDPA): participants appear as opaque codes only, names,
 phone numbers and msisdn_hash never leave the database in any export.
 
 Route order: these literal /export.xlsx paths must be registered BEFORE
@@ -82,7 +82,7 @@ async def export_communities(
 
 @router.get(
     "/participants/export.xlsx",
-    summary="One-sheet coded participants export (codes only — no PII)",
+    summary="One-sheet coded participants export (codes only, no PII)",
 )
 async def export_participants(
     session: AsyncSession = Depends(get_session),
@@ -109,7 +109,7 @@ async def export_facilitators(
 @router.get(
     "/cohorts/{group_code}/roster.xlsx",
     summary=(
-        "Call-out roster for one group — the one RESTRICTED name-bearing"
+        "Call-out roster for one group, the one RESTRICTED name-bearing"
         " export (master roster, PRV-02); audited on download"
     ),
 )

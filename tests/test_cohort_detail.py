@@ -1,4 +1,4 @@
-"""GET /admin/cohorts/{group_code} — the group read model.
+"""GET /admin/cohorts/{group_code}, the group read model.
 
 Runs on the isolated per-test database (conftest): builds a mini universe
 (community → group → roster → facilitator assignment → pinned device) and
@@ -46,7 +46,7 @@ async def group_universe(
             community_code=COMM_CODE, display_name="Detail Test Community"
         )
         session.add(community)
-        # Devices FIRST: facilitators.device_id is a real FK — Postgres
+        # Devices FIRST: facilitators.device_id is a real FK. Postgres
         # (CI) enforces it at flush, SQLite never did locally.
         session.add(
             TabletDevice(
@@ -126,7 +126,7 @@ async def test_cohort_detail_groups_the_delivery_spine(
     assert body["cohort"]["group_code"] == GROUP_CODE
     assert body["cohort"]["audience"] == "MIL"
     assert body["cohort"]["roster_size"] == 3
-    # participant_count = ACTIVE roster rows (2 of 3 — one is inactive).
+    # participant_count = ACTIVE roster rows (2 of 3, one is inactive).
     assert body["cohort"]["participant_count"] == 2
     assert body["community"] == {
         "community_code": COMM_CODE,
@@ -139,7 +139,7 @@ async def test_cohort_detail_groups_the_delivery_spine(
     assert assignment["cohort_code"] == GROUP_CODE
     assert assignment["is_current"] is True
 
-    # Roster in register order, honest totals (inactive rows stay listed —
+    # Roster in register order, honest totals (inactive rows stay listed -
     # the admin roster shows them; only the device manifest filters).
     assert body["participants_total"] == 3
     codes = [p["participant_code"] for p in body["participants"]]
@@ -150,7 +150,7 @@ async def test_cohort_detail_groups_the_delivery_spine(
     ]
     assert all(p["cohort_code"] == GROUP_CODE for p in body["participants"])
 
-    # Devices that pull this roster: pinned tablet only — the unrelated
+    # Devices that pull this roster: pinned tablet only, the unrelated
     # household device is out of scope.
     device_ids = [d["tablet_device_id"] for d in body["devices"]]
     assert device_ids == [PINNED_DEVICE]
