@@ -16,7 +16,7 @@ import hashlib
 import hmac
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -122,11 +122,26 @@ class IngestService:
         verified_utc: datetime | None,
         trust_status: str,
     ) -> bool:
-        """True if inserted, False if it already existed (idempotent dedupe)."""
+        """True if inserted, False if an existing row was UPDATED (latest wins).
+
+        A field tablet is the single writer of its own entities, so a resent
+        entity_uuid always carries a NEWER snapshot (attendance updated with
+        an IVR link, a session advancing blocks, guest counts). First-wins
+        dedupe here froze every entity at its first sync - the reporting
+        layer never saw any later state. Duplicate delivery of an IDENTICAL
+        batch is still a no-op update, so A08's zero-duplicate guarantee
+        holds: one row per entity_uuid, latest snapshot wins.
+        """
         if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
-            stmt = (
-                pg_insert(SyncedEntity)
-                .values(
+            # Accepted-vs-deduped accounting needs to know whether the row is
+            # new; ON CONFLICT DO UPDATE returns a nonzero rowcount for
+            # updates too, so a duplicate batch would count as accepted.
+            # Check first, then write; the DO UPDATE branch keeps the write
+            # itself race-safe (a concurrent insert of the same uuid lands
+            # as an update, so the one-row-per-entity guarantee holds).
+            existing = await self.db.get(SyncedEntity, entity_uuid)
+            if existing is None:
+                stmt = pg_insert(SyncedEntity).values(
                     entity_uuid=entity_uuid,
                     entity_table=entity_table,
                     tablet_device_id=tablet_device_id,
@@ -134,15 +149,34 @@ class IngestService:
                     server_verified_utc=verified_utc,
                     clock_trust_status=trust_status,
                 )
-                .on_conflict_do_nothing(index_elements=["entity_uuid"])
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["entity_uuid"],
+                    set_={
+                        "payload": stmt.excluded.payload,
+                        "server_verified_utc": stmt.excluded.server_verified_utc,
+                        "clock_trust_status": stmt.excluded.clock_trust_status,
+                    },
+                )
+                await self.db.execute(stmt)
+                return True
+            stmt = update(SyncedEntity).where(
+                SyncedEntity.entity_uuid == entity_uuid
+            ).values(
+                payload=payload,
+                server_verified_utc=verified_utc,
+                clock_trust_status=trust_status,
             )
-            result = await self.db.execute(stmt)
-            return bool(result.rowcount)
+            await self.db.execute(stmt)
+            return False
         # Portable path (SQLite tests / dev): aiosqlite savepoints are unreliable
-        # after a failed insert (pysqlite quirk), so check existence explicitly.
+        # after a failed insert (pysqlite quirk), so upsert explicitly.
         # The production guarantee lives on the PostgreSQL ON CONFLICT branch.
         existing = await self.db.get(SyncedEntity, entity_uuid)
         if existing is not None:
+            existing.payload = payload
+            existing.server_verified_utc = verified_utc
+            existing.clock_trust_status = trust_status
+            await self.db.flush()
             return False
         self.db.add(
             SyncedEntity(
