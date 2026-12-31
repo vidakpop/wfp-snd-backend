@@ -530,11 +530,13 @@ async def test_participant_detail_privacy(
     body = r.json()
 
     # §04: participant payloads carry ONLY these fields — never msisdn_hash
-    # or surrogate ids.
+    # or surrogate ids. display_name is the admin-side roster name (never
+    # on the tablet manifest); it may be None when not recorded.
     participant = body["participant"]
     assert set(participant) == {
         "participant_code",
         "cohort_code",
+        "display_name",
         "preferred_language",
         "active",
         "ivr_opt_in",
