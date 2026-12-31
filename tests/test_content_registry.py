@@ -391,6 +391,19 @@ async def test_patch_module_and_mil06_hard_gate(
     r = await client.get(f"{ADMIN_API}/modules/MIL06", headers=_admin_headers())
     assert r.json()["publishable"] is False
 
+    # HARD GATE (status path): 'published' is refused on PATCH too, not
+    # just on the publish endpoint. A direct status patch is the same
+    # clinical breach (found verifying the gate against prod).
+    r = await client.patch(
+        f"{ADMIN_API}/modules/MIL06",
+        headers=_admin_headers(),
+        json={"status": "published"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == MIL06_GATE_MESSAGE
+    r = await client.get(f"{ADMIN_API}/modules/MIL06", headers=_admin_headers())
+    assert r.json()["status"] == "draft"
+
     # MIL06's other fields are not gated: status moves, publishable=False is
     # an audited no-op-free 200 (nothing changed, so no audit row).
     r = await client.patch(

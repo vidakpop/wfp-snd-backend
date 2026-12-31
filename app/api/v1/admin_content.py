@@ -389,6 +389,11 @@ async def patch_module(
         )
     if module.module_code == MIL06_MODULE_CODE and body.publishable is True:
         raise _mil06_gate()
+    # The clinical gate must hold on EVERY path to 'published', not just
+    # the publish endpoint: a direct status patch is the same breach
+    # (found while verifying the gate with a live PATCH on prod).
+    if module.module_code == MIL06_MODULE_CODE and body.status == "published":
+        raise _mil06_gate()
 
     changed: list[str] = []
     if body.title is not None and body.title != module.title:
