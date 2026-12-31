@@ -111,6 +111,10 @@ class Facilitator(Base):
         String(32), ForeignKey("tablet_devices.tablet_device_id"), nullable=True
     )
     login_provisioning: Mapped[str] = mapped_column(String(32), default="tablet_only")
+    # Numeric code the facilitator types on the tablet's digit keypad
+    # (walkthrough 03). NULL = not provisioned; that facilitator cannot
+    # log in on a tablet until the admin sets one.
+    login_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     staff_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 

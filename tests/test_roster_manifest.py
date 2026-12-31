@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.security import ROLE_ADMIN, create_admin_token
 from app.models import (
     Cohort,
     Community,
@@ -25,6 +26,13 @@ from app.models import (
 
 TEST_DEVICE_ID = "TAB-SMB-C-004"  # conftest seeds this device, not revoked
 OTHER_DEVICE_ID = "TAB-ROSTER-OTHER"
+
+
+@pytest.fixture
+def admin_headers() -> dict[str, str]:
+    return {
+        "authorization": f"Bearer {create_admin_token('admin@test.org', ROLE_ADMIN)}"
+    }
 
 
 @pytest_asyncio.fixture
@@ -49,6 +57,7 @@ async def seeded_roster(session_maker: async_sessionmaker[AsyncSession]) -> None
             facilitator_code="FAC-001",
             display_name="Facilitator 01",
             device_id=TEST_DEVICE_ID,
+            login_code="1234",
         )
         fac_other = Facilitator(
             facilitator_code="FAC-002",
@@ -124,7 +133,9 @@ async def test_manifest_scopes_to_this_device_only(client, device_headers, seede
     body = resp.json()
 
     # Only THIS device's facilitator; the other tablet's facilitator leaks nothing.
-    assert [f["code"] for f in body["facilitators"]] == ["FAC-001"]
+    assert [f["reference"] for f in body["facilitators"]] == ["FAC-001"]
+    # The typed keypad code is the admin-provisioned login_code, not "FAC-001".
+    assert body["facilitators"][0]["code"] == "1234"
     assert [g["group_code"] for g in body["groups"]] == ["GRP-SMBC-MIL-01"]
     assert body["groups"][0]["audience"] == "MIL"
 
@@ -208,3 +219,102 @@ async def test_manifest_updates_device_fleet_row(
         assert device.roster_version is not None
         assert len(device.roster_version) == 12
         assert device.last_seen_at_utc is not None
+
+
+# ------------------------------------------- PIN provisioning (§04) --------
+
+
+@pytest.mark.asyncio
+async def test_pin_provision_and_clear_via_admin(
+    client, admin_headers, session_maker, device_headers
+):
+    """PINs are provisioned through the audited per-participant path only
+    (bulk import rejects a pin column by design). The manifest carries the
+    truth: provisioned -> pin present; cleared -> null."""
+    async with session_maker() as session:
+        community = Community(community_code="COM-RST-02", display_name="Archer's Post")
+        session.add(community)
+        await session.flush()
+        cohort = Cohort(
+            group_code="GRP-RST-02",
+            community_id=community.id,
+            audience="MIL",
+            cohort_name="MIL Group 02",
+        )
+        session.add(cohort)
+        await session.flush()
+        fac = Facilitator(
+            facilitator_code="FAC-RST-02",
+            display_name="Facilitator 02",
+            device_id=TEST_DEVICE_ID,
+            login_code="5678",
+        )
+        session.add(fac)
+        await session.flush()
+        session.add(
+            FacilitatorAssignment(
+                facilitator_id=fac.id,
+                cohort_id=cohort.id,
+                valid_from="2027-01-02",
+                is_current=True,
+            )
+        )
+        await session.commit()
+        cohort_code = cohort.group_code
+
+    created = await client.post(
+        "/api/v1/admin/participants",
+        json={
+            "participant_code": "GRP-RST-02-P01",
+            "group_code": cohort_code,
+            "pin": "0455",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+
+    manifest = (await client.get("/api/v1/roster/manifest", headers=device_headers)).json()
+    pins = {p["participant_code"]: p["pin"] for p in manifest["participants"]}
+    assert pins["GRP-RST-02-P01"] == "0455"
+
+    cleared = await client.patch(
+        "/api/v1/admin/participants/GRP-RST-02-P01/pin",
+        json={"pin": None},
+        headers=admin_headers,
+    )
+    assert cleared.status_code == 200
+    manifest2 = (await client.get("/api/v1/roster/manifest", headers=device_headers)).json()
+    pins2 = {p["participant_code"]: p["pin"] for p in manifest2["participants"]}
+    assert pins2["GRP-RST-02-P01"] is None
+
+
+@pytest.mark.asyncio
+async def test_pin_patch_rejects_non_digits(
+    client, admin_headers, session_maker, device_headers
+):
+    async with session_maker() as session:
+        community = Community(community_code="COM-RST-03", display_name="Baragoi")
+        session.add(community)
+        await session.flush()
+        cohort = Cohort(
+            group_code="GRP-RST-03",
+            community_id=community.id,
+            audience="MIL",
+            cohort_name="MIL Group 03",
+        )
+        session.add(cohort)
+        await session.commit()
+
+    resp = await client.post(
+        "/api/v1/admin/participants",
+        json={"participant_code": "GRP-RST-03-P01", "group_code": "GRP-RST-03"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 201
+
+    bad = await client.patch(
+        "/api/v1/admin/participants/GRP-RST-03-P01/pin",
+        json={"pin": "12ab"},
+        headers=admin_headers,
+    )
+    assert bad.status_code == 422

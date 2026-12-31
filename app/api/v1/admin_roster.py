@@ -63,6 +63,7 @@ from app.schemas.admin_programme import (
     FacilitatorPatchRequest,
     ParticipantConsentPatchRequest,
     ParticipantOut,
+    ParticipantPinPatchRequest,
 )
 from app.services.audit import (
     COHORT_DELETED,
@@ -76,6 +77,7 @@ from app.services.audit import (
     PARTICIPANT_CREATED,
     PARTICIPANT_DELETED,
     PARTICIPANT_IVR_CONSENT,
+    PARTICIPANT_UPDATED,
     record,
 )
 
@@ -578,6 +580,7 @@ async def create_participant(
         cohort_id=cohort.id,
         preferred_language=body.preferred_language,
         active=body.status == "active",
+        pin_display=body.pin,
         # Consent is recorded separately, never assumed on create (§04).
         ivr_opt_in=False,
     )
@@ -656,9 +659,53 @@ async def patch_participant_ivr_consent(
     )
 
 
+@router.patch(
+    "/participants/{participant_code}/pin",
+    response_model=ParticipantOut,
+    summary="Provision, rotate, or clear a participant's register PIN (audited)",
+)
+async def patch_participant_pin(
+    participant_code: str,
+    body: ParticipantPinPatchRequest,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ParticipantOut:
+    """The §04 "provisioned separately" path: PINs never enter through bulk
+    imports — only this audited per-participant action. A null body clears
+    the PIN (the register hides the affordance for that participant)."""
+    participant = await session.scalar(
+        select(Participant).where(
+            Participant.participant_code == participant_code
+        )
+    )
+    if participant is None:
+        raise _missing("participant", participant_code)
+
+    participant.pin_display = body.pin
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=PARTICIPANT_UPDATED,
+        target=participant.participant_code,
+        detail={"pin_provisioned": body.pin is not None},
+    )
+    await session.commit()
+    await session.refresh(participant)
+    cohort_code = await session.scalar(
+        select(Cohort.group_code).where(Cohort.id == participant.cohort_id)
+    )
+    return ParticipantOut(
+        participant_code=participant.participant_code,
+        cohort_code=cohort_code or "",
+        preferred_language=participant.preferred_language,
+        active=participant.active,
+        ivr_opt_in=participant.ivr_opt_in,
+        ivr_consent_at_utc=participant.ivr_consent_at_utc,
+    )
+
+
 # -------------------------------------------------- community edit/assign --
-
-
 @router.patch(
     "/communities/{community_code}",
     response_model=CommunityOut,

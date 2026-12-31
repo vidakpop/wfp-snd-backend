@@ -122,7 +122,12 @@ async def roster_manifest(
     )
     payload = {
         "facilitators": [
-            {"code": f.facilitator_code, "display_name": f.display_name, "status": f.status}
+            {
+                "code": f.login_code,
+                "reference": f.facilitator_code,
+                "display_name": f.display_name,
+                "status": f.status,
+            }
             for f in sorted(facilitator_rows, key=lambda f: f.facilitator_code)
         ],
         "groups": [

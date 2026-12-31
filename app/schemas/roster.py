@@ -25,7 +25,12 @@ from pydantic import BaseModel, Field
 
 
 class RosterFacilitator(BaseModel):
-    code: str = Field(..., examples=["FAC-001"])
+    """`code` is the numeric login code typed on the tablet keypad (may be
+    NULL when the admin has not provisioned one — the tablet login then
+    cannot verify that facilitator). `reference` is the stable facilitator_code."""
+
+    code: str | None = Field(None, examples=["1234"])
+    reference: str = Field(..., examples=["FAC-001"])
     display_name: str = Field(..., examples=["Facilitator 01"])
     status: str = Field(..., examples=["active"])  # active | on_leave
 
