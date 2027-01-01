@@ -48,8 +48,13 @@ async def test_screen_map_lists_blocks_in_order(
     assert res.status_code == 200
     blocks = res.json()
     assert [b["block_order"] for b in blocks] == sorted(b["block_order"] for b in blocks)
-    assert len(blocks) == 8
+    assert len(blocks) == 9
     assert blocks[0]["block_type"] == "welcome"
+    # the learning content screen (design p13) sits between the montage
+    # and the first discussion, carrying the deck reference
+    learning = next(b for b in blocks if b["block_id"] == "m1-b4b")
+    assert learning["block_type"] == "learning_content"
+    assert learning["slots"][0]["field"] == "game_ref"
     # story block carries a video slot with the canonical key
     story = next(b for b in blocks if b["block_id"] == "m1-b4")
     slot = story["slots"][0]
@@ -152,7 +157,7 @@ async def test_screens_readonly_can_read(
     await _seed(session_maker)
     res = await client.get(f"{ADMIN_API}/modules/MIL01/screens", headers=_me_headers())
     assert res.status_code == 200
-    assert len(res.json()) == 8
+    assert len(res.json()) == 9
 
 async def test_transcript_child_fills_with_its_own_key(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
