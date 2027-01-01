@@ -15,11 +15,13 @@ from pathlib import Path
 import pytest
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.v1 import admin_content, packages
 from app.core.config import Settings
 from app.core.security import ROLE_ADMIN, ROLE_ME_READONLY, create_admin_token
+from app.models import ContentPackage
 from app.services.content_registry import (
     block_templates,
     seed_module_games,
@@ -308,14 +310,35 @@ async def test_publish_freezes_the_composed_flow_into_the_manifest(
     client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
     await _seed(session_maker)
+    # The course-map card row is authoring surface for the module cover,
+    # not a session screen: it must never ship in the flow (the tablet
+    # contract has no module_card type and rejects the whole flow).
+    from app.models import ModuleScreen
+
+    async with session_maker() as s:
+        existing = (
+            await s.scalars(
+                select(ModuleScreen.id).where(
+                    ModuleScreen.module_code == "MIL01"
+                )
+            )
+        ).all()
+        if existing:
+            s.add(
+                ModuleScreen(
+                    module_code="MIL01",
+                    block_id="card",
+                    block_order=0,
+                    block_type="module_card",
+                    label_en="Course map card",
+                    slots=[],
+                )
+            )
+            await s.commit()
     await _upload(client, "MIL01", "pkg_flow_audio")
     published = await _publish(client, "MIL01")
 
     import json as _json
-
-    from sqlalchemy import select
-
-    from app.models import ContentPackage
 
     async with session_maker() as s:
         package = (
@@ -367,10 +390,6 @@ async def test_publish_carries_flow_edits_from_draft_screens(
     published = await _publish(client, "MIL01")
 
     import json as _json
-
-    from sqlalchemy import select
-
-    from app.models import ContentPackage
 
     async with session_maker() as s:
         package = (
