@@ -549,7 +549,7 @@ async def test_asset_upsert_validation_delete_and_audit(
         f"{ADMIN_API}/modules/MIL01/assets/{sw_asset['id']}", headers=_admin_headers()
     )
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    assert r.json() == {"status": "ok", "stale_published_package": None}
 
     # Gone from the module, the rollup, and re-deleting is a 404.
     r = await client.get(f"{ADMIN_API}/modules/MIL01", headers=_admin_headers())
@@ -567,7 +567,11 @@ async def test_asset_upsert_validation_delete_and_audit(
     rows = await _audit_rows(session_maker, "ASSET_DELETED")
     assert len(rows) == 1
     assert rows[0].target == "MIL01"
-    assert rows[0].detail == {"asset_key": "welcome_audio", "language": "sw"}
+    assert rows[0].detail == {
+        "asset_key": "welcome_audio",
+        "language": "sw",
+        "stale_published_package": None,
+    }
 
 
 # ---------------------------------------------------------------- publish ----

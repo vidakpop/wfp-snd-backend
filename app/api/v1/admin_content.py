@@ -844,7 +844,12 @@ async def read_text_asset(
 
 @router.delete(
     "/modules/{module_code}/assets/{asset_id}",
-    summary="Remove an asset from a module (ADMIN only)",
+    summary=(
+        "Remove an asset from a module (ADMIN only); the response names "
+        "the served package that went stale when it still referenced "
+        "the asset, so the admin knows to republish"
+    ),
+    response_model=dict[str, str | None],
 )
 async def delete_asset(
     module_code: str,
@@ -864,6 +869,41 @@ async def delete_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"asset {asset_id!r} not found on module {module_code!r}",
         )
+    # A published package's manifest is a FROZEN snapshot: it names this
+    # asset by key + language, and packages/latest refuses to serve a
+    # package whose assets left the registry. Deleting is ALLOWED (the
+    # registry is the live truth and republish snapshots it), but the
+    # response names the served package that still references the
+    # asset so the admin knows to republish - between the delete and
+    # the republish, device syncs keep their already-downloaded
+    # content (offline-first) but a NEW sync would 409. Blocking the
+    # delete instead would deadlock retirement: a republish can never
+    # drop an asset the registry still holds.
+    blocking = (
+        await session.scalars(
+            select(ContentPackage.package_version)
+            .where(
+                ContentPackage.approval_status == "published",
+                ContentPackage.audience_track == module.audience_track,
+            )
+            .order_by(ContentPackage.created_at_utc.desc())
+            .limit(1)
+        )
+    ).first()
+    stale: str | None = None
+    if blocking is not None:
+        frozen = await session.get(ContentPackage, blocking)
+        if frozen is not None:
+            try:
+                manifest = json.loads(frozen.manifest_json or "{}")
+            except json.JSONDecodeError:
+                manifest = {}
+            if any(
+                a.get("asset_key") == asset.asset_key
+                and a.get("language") == asset.language
+                for a in manifest.get("assets", [])
+            ):
+                stale = frozen.package_version
     asset_key, language = asset.asset_key, asset.language
     await session.delete(asset)
     await record(
@@ -872,10 +912,14 @@ async def delete_asset(
         actor_role=principal.role,
         action=ASSET_DELETED,
         target=module.module_code,
-        detail={"asset_key": asset_key, "language": language},
+        detail={
+            "asset_key": asset_key,
+            "language": language,
+            "stale_published_package": stale,
+        },
     )
     await session.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "stale_published_package": stale}
 
 
 @router.get(

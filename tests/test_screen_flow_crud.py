@@ -405,3 +405,57 @@ async def test_publish_carries_flow_edits_from_draft_screens(
     assert added["label_en"] == "Bonus round"
     assert added["order"] == 10
     assert added["game_ref"] == "MIL01-G01"
+
+
+async def test_asset_delete_names_the_stale_published_package(
+    client: AsyncClient, session_maker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Deleting an asset the served package still references is ALLOWED
+    (the registry is live truth; republish snapshots it), but the
+    response names the package that went stale so the admin knows to
+    republish - a new device sync would 409 until they do."""
+    import json as _json
+
+    from sqlalchemy import select as _select
+
+    from app.models import ContentPackage
+
+    await _seed(session_maker)
+    await _upload(client, "MIL01", "pkg_stale_audio")
+    published = await _publish(client, "MIL01")
+
+    async with session_maker() as s:
+        package = (
+            await s.scalars(
+                _select(ContentPackage).where(
+                    ContentPackage.package_version == published["package_version"]
+                )
+            )
+        ).first()
+        manifest = _json.loads(package.manifest_json)
+        next(
+            a for a in manifest["assets"] if a["asset_key"] == "pkg_stale_audio"
+        )
+    res = await client.get(f"{ADMIN_API}/assets", headers=_admin_headers())
+    asset_id = next(
+        a["id"] for a in res.json() if a["asset_key"] == "pkg_stale_audio"
+    )
+    res = await client.delete(
+        f"{ADMIN_API}/modules/MIL01/assets/{asset_id}", headers=_admin_headers()
+    )
+    assert res.status_code == status.HTTP_200_OK, res.text
+    body = res.json()
+    assert body["status"] == "ok"
+    assert body["stale_published_package"] == published["package_version"]
+
+    # an asset the package does NOT reference deletes without the warning
+    await _upload(client, "MIL01", "pkg_unpublished_audio")
+    res = await client.get(f"{ADMIN_API}/assets", headers=_admin_headers())
+    asset_id = next(
+        a["id"] for a in res.json() if a["asset_key"] == "pkg_unpublished_audio"
+    )
+    res = await client.delete(
+        f"{ADMIN_API}/modules/MIL01/assets/{asset_id}", headers=_admin_headers()
+    )
+    assert res.status_code == status.HTTP_200_OK
+    assert res.json()["stale_published_package"] is None
