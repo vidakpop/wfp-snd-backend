@@ -32,6 +32,7 @@ Contract:
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -82,8 +83,12 @@ from app.schemas.admin_content import (
     ModuleListItem,
     ModulePatchRequest,
     PublishResult,
+    ScreenCreate,
     ScreenOut,
+    ScreenRemoved,
     ScreenSlotOut,
+    ScreenTemplateOut,
+    ScreenUpdate,
     SlotCoverage,
     TextAssetOut,
     TextAssetUpsert,
@@ -101,9 +106,16 @@ from app.services.audit import (
     MODULE_CREATED,
     MODULE_PUBLISHED,
     MODULE_UPDATED,
+    SCREEN_CREATED,
+    SCREEN_REMOVED,
+    SCREEN_UPDATED,
     record,
 )
-from app.services.content_registry import MIL06_GATE_MESSAGE, MIL06_MODULE_CODE
+from app.services.content_registry import (
+    MIL06_GATE_MESSAGE,
+    MIL06_MODULE_CODE,
+    block_templates,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin-content"])
 
@@ -1089,6 +1101,43 @@ async def publish_module(
         if (deck := _contract_game_deck(module.module_code, game)) is not None
     ]
 
+    # The flow itself travels with the package: the module's screens in
+    # delivery order, each game-capable screen carrying the deck it
+    # runs as <MODULE>-<Gxx> (the tablet's parseGameRef shape). An
+    # unbound game screen ships without game_ref and the tablet falls
+    # back to its fixture deck for that screen, never a broken one.
+    # The snapshot freezes composition at publish time; later flow
+    # edits land with the NEXT publish.
+    screens = (
+        await session.scalars(
+            select(ModuleScreen)
+            .where(ModuleScreen.module_code == module.module_code)
+            .order_by(ModuleScreen.block_order)
+        )
+    ).all()
+
+    def _screen_game_code(screen: ModuleScreen) -> str | None:
+        for slot in screen.slots:
+            code = slot.get("game_code")
+            if slot.get("type") == "game_ref" and code in GAME_LABELS:
+                return str(code)
+        return None
+
+    manifest_blocks = [
+        {
+            "block_id": s.block_id,
+            "type": s.block_type,
+            "label_en": s.label_en,
+            "order": s.block_order,
+            **(
+                {"game_ref": f"{module.module_code}-{code}"}
+                if (code := _screen_game_code(s)) is not None
+                else {}
+            ),
+        }
+        for s in screens
+    ]
+
     # Canonical manifest: sorted keys, sorted assets, compact separators -
     # the same module state always hashes to the same digest.
     manifest = {
@@ -1096,6 +1145,7 @@ async def publish_module(
         "audience_track": module.audience_track,
         "title": module.title,
         "module_order": module.module_order,
+        "blocks": manifest_blocks,
         "games": contract_decks,
         "assets": [
             {
@@ -1152,6 +1202,7 @@ async def publish_module(
             "package_version": package_version,
             "manifest_sha256": manifest_sha256,
             "assets": len(assets),
+            "screens": len(screens),
         },
     )
     await session.commit()
@@ -1397,6 +1448,7 @@ async def list_module_screens(
         by_key.setdefault(a.asset_key, []).append(a)
     def _slot_out(slot: dict) -> ScreenSlotOut:
         key = slot.get("expected_key")
+        game_code = slot.get("game_code")
         return ScreenSlotOut(
             field=str(slot.get("field", "")),
             order=int(slot.get("order", 0)),
@@ -1404,6 +1456,7 @@ async def list_module_screens(
             required=bool(slot.get("required", False)),
             label=str(slot.get("label", str(slot.get("field", "")))),
             expected_key=key,
+            game_code=game_code if game_code in GAME_LABELS else None,
             coverage=[
                 SlotCoverage(
                     language=a.language,
@@ -1429,6 +1482,387 @@ async def list_module_screens(
         )
         for b in blocks
     ]
+
+
+# ----------------------------------------------- screen flow composition ----
+#
+# The flow itself is admin-owned now: staff compose a module's session
+# the same way they author its content. Templates freeze the slot
+# SCHEMA per block kind (contract-versioned); composition (which
+# screens, which order, which deck) is data. A published package keeps
+# serving its frozen manifest, so edits land with the NEXT publish.
+
+
+def _next_block_id(module_code: str, existing_ids: list[str]) -> str:
+    """MIL01 -> m1 (the seeded convention: audience letter + module
+    number, m1-b1..m6-b8); the next free 'mN-bM' after the highest
+    existing numeric tail. Suffix letters (m1-b4b) never collide: the
+    regex only counts pure numeric tails."""
+    match = re.match(r"^([A-Za-z]+)(\d+)$", module_code)
+    prefix = (
+        f"{match.group(1)[0].lower()}{int(match.group(2))}" if match else module_code.lower()[:10]
+    )
+    highest = 0
+    for block_id in existing_ids:
+        tail = re.fullmatch(rf"{re.escape(prefix)}-b(\d+)", block_id)
+        if tail:
+            highest = max(highest, int(tail.group(1)))
+    candidate = f"{prefix}-b{highest + 1}"
+    while candidate in existing_ids:  # belt and braces, never in practice
+        highest += 1
+        candidate = f"{prefix}-b{highest + 1}"
+    return candidate
+
+
+def _slot_keys(slots: list) -> list[str]:
+    """Every canonical expected_key a block's slot tree consumes."""
+    keys: list[str] = []
+    for slot in slots:
+        key = slot.get("expected_key")
+        if key:
+            keys.append(str(key))
+        keys.extend(_slot_keys(slot.get("children", [])))
+    return keys
+
+
+async def _screen_or_404(
+    session: AsyncSession, module: Module, block_id: str
+) -> ModuleScreen:
+    screen = (
+        await session.scalars(
+            select(ModuleScreen).where(
+                ModuleScreen.module_code == module.module_code,
+                ModuleScreen.block_id == block_id,
+            )
+        )
+    ).first()
+    if screen is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"module {module.module_code!r} has no screen {block_id!r}",
+        )
+    return screen
+
+
+async def _module_game_codes(session: AsyncSession, module_code: str) -> set[str]:
+    rows = await session.scalars(
+        select(ModuleGame.game_code).where(ModuleGame.module_code == module_code)
+    )
+    return set(rows.all())
+
+
+async def _screen_with_coverage(
+    session: AsyncSession, module: Module, screen: ModuleScreen
+) -> ScreenOut:
+    """The single-screen response shape, identical to the map's rows:
+    slots with live coverage computed against module_assets."""
+    assets = (
+        await session.scalars(
+            select(ModuleAsset).where(ModuleAsset.module_code == module.module_code)
+        )
+    ).all()
+    by_key: dict[str, list[ModuleAsset]] = {}
+    for a in assets:
+        by_key.setdefault(a.asset_key, []).append(a)
+
+    def slot_out(slot: dict) -> ScreenSlotOut:
+        key = slot.get("expected_key")
+        game_code = slot.get("game_code")
+        return ScreenSlotOut(
+            field=str(slot.get("field", "")),
+            order=int(slot.get("order", 0)),
+            type=str(slot.get("type", "")),
+            required=bool(slot.get("required", False)),
+            label=str(slot.get("label", str(slot.get("field", "")))),
+            expected_key=key,
+            game_code=game_code if game_code in GAME_LABELS else None,
+            coverage=[
+                SlotCoverage(
+                    language=a.language,
+                    asset_key=a.asset_key,
+                    file_uri=a.file_uri,
+                    updated_at_utc=a.updated_at_utc,
+                )
+                for a in sorted(by_key.get(str(key), []), key=lambda x: x.language)
+            ],
+            children=[slot_out(child) for child in slot.get("children", [])],
+        )
+
+    return ScreenOut(
+        block_id=screen.block_id,
+        block_order=screen.block_order,
+        block_type=screen.block_type,
+        label_en=screen.label_en,
+        slots=[slot_out(slot) for slot in screen.slots],
+    )
+
+
+@router.get(
+    "/modules/{module_code}/screen-templates",
+    response_model=list[ScreenTemplateOut],
+    summary="The block types a new screen can be created from (both roles)",
+)
+async def list_screen_templates(
+    module_code: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> list[ScreenTemplateOut]:
+    """The template picker: every screen kind with its slot schema, so
+    staff see what a screen needs before adding it. Templates are
+    read-only reference data; the created screen owns its slots."""
+    await _get_module_or_404(session, module_code)
+
+    def slot_out(slot: dict) -> ScreenSlotOut:
+        return ScreenSlotOut(
+            field=str(slot.get("field", "")),
+            order=int(slot.get("order", 0)),
+            type=str(slot.get("type", "")),
+            required=bool(slot.get("required", False)),
+            label=str(slot.get("label", str(slot.get("field", "")))),
+            expected_key=slot.get("expected_key"),
+            game_code=None,  # templates arrive unbound by construction
+            coverage=[],
+            children=[slot_out(child) for child in slot.get("children", [])],
+        )
+
+    return [
+        ScreenTemplateOut(
+            block_type=str(t["block_type"]),
+            label_en=str(t["label_en"]),
+            slots=[slot_out(s) for s in t["slots"]],  # type: ignore[arg-type]
+        )
+        for t in block_templates()
+    ]
+
+
+@router.post(
+    "/modules/{module_code}/screens",
+    response_model=ScreenOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a screen to the flow from a template (ADMIN only)",
+)
+async def create_module_screen(
+    module_code: str,
+    payload: ScreenCreate,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ScreenOut:
+    """Compose a new screen: the block type's frozen slot schema with
+    expected_keys rewritten to the new block id, so every upload lands
+    against its own canonical keys. position inserts (others shift);
+    absent appends. The next publish carries the new screen; the
+    previously published package keeps its frozen flow."""
+    module = await _get_module_or_404(session, module_code)
+    template = next(
+        (t for t in block_templates() if str(t["block_type"]) == payload.block_type),
+        None,
+    )
+    if template is None:
+        valid = ", ".join(str(t["block_type"]) for t in block_templates())
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"unknown screen type {payload.block_type!r}; valid types: {valid}",
+        )
+
+    blocks = list(
+        await session.scalars(
+            select(ModuleScreen)
+            .where(ModuleScreen.module_code == module.module_code)
+            .order_by(ModuleScreen.block_order)
+        )
+    )
+    block_id = _next_block_id(
+        module.module_code, [b.block_id for b in blocks]
+    )
+    norm = block_id.replace("-", "_")
+    slots = copy.deepcopy(template["slots"])
+    for slot in slots:  # type: ignore[union-attr]
+        if slot.get("expected_key") is not None:
+            slot["expected_key"] = f"{slot['field']}_{norm}"
+        for child in slot.get("children", []):
+            if child.get("expected_key") is not None:
+                child["expected_key"] = f"{child['field']}_{norm}"
+
+    insert_at = payload.position if payload.position is not None else len(blocks) + 1
+    insert_at = max(1, min(insert_at, len(blocks) + 1))
+    screen = ModuleScreen(
+        module_code=module.module_code,
+        block_id=block_id,
+        block_order=insert_at,
+        block_type=payload.block_type,
+        label_en=payload.label_en or str(template["label_en"]),
+        slots=slots,
+    )
+    blocks.insert(insert_at - 1, screen)
+    for index, block in enumerate(blocks, start=1):
+        block.block_order = index
+    session.add(screen)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=SCREEN_CREATED,
+        target=f"{module.module_code}/{block_id}",
+        detail={
+            "block_type": payload.block_type,
+            "position": insert_at,
+            "label_en": screen.label_en,
+        },
+    )
+    await session.commit()
+    return await _screen_with_coverage(session, module, screen)
+
+
+@router.patch(
+    "/modules/{module_code}/screens/{block_id}",
+    response_model=ScreenOut,
+    summary="Rename, move, or re-deck one screen (ADMIN only)",
+)
+async def patch_module_screen(
+    module_code: str,
+    block_id: str,
+    payload: ScreenUpdate,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ScreenOut:
+    """Three independent edits: the label staff see on the rail, the
+    delivery position (orders renormalize to 1..n, no gaps), and the
+    deck a game-capable screen runs. game_code must name one of the
+    module's mapped games; explicit null unbinds (the tablet runs its
+    fixture deck for that screen)."""
+    module = await _get_module_or_404(session, module_code)
+    screen = await _screen_or_404(session, module, block_id)
+    changed: dict[str, object] = {}
+
+    if "label_en" in payload.model_fields_set and payload.label_en is not None:
+        screen.label_en = payload.label_en
+        changed["label_en"] = payload.label_en
+
+    if "game_code" in payload.model_fields_set:
+        game_slots = [s for s in screen.slots if s.get("type") == "game_ref"]
+        if not game_slots:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"screen {block_id!r} is a {screen.block_type!r} block and "
+                    f"runs no deck; game_code does not apply"
+                ),
+            )
+        if payload.game_code is not None:
+            mapped = await _module_game_codes(session, module.module_code)
+            if payload.game_code not in mapped:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"game {payload.game_code!r} is not mapped to module "
+                        f"{module.module_code!r}; mapped games: "
+                        f"{', '.join(sorted(mapped)) or 'none'}"
+                    ),
+                )
+        # JSON columns do not track in-place mutation: rebuild the slot
+        # list and reassign the attribute so the UPDATE actually lands.
+        rebound = [dict(s) for s in screen.slots]
+        for slot in rebound:
+            if slot.get("type") != "game_ref":
+                continue
+            if payload.game_code is None:
+                slot.pop("game_code", None)
+            else:
+                slot["game_code"] = payload.game_code
+        screen.slots = rebound
+        changed["game_code"] = payload.game_code
+
+    if payload.position is not None:
+        blocks = list(
+            await session.scalars(
+                select(ModuleScreen)
+                .where(ModuleScreen.module_code == module.module_code)
+                .order_by(ModuleScreen.block_order)
+            )
+        )
+        others = [b for b in blocks if b.block_id != screen.block_id]
+        target = max(1, min(payload.position, len(others) + 1))
+        others.insert(target - 1, screen)
+        for index, block in enumerate(others, start=1):
+            block.block_order = index
+        changed["position"] = target
+
+    if not changed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="nothing to change: send label_en, position, or game_code",
+        )
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=SCREEN_UPDATED,
+        target=f"{module.module_code}/{screen.block_id}",
+        detail=changed,
+    )
+    await session.commit()
+    return await _screen_with_coverage(session, module, screen)
+
+
+@router.delete(
+    "/modules/{module_code}/screens/{block_id}",
+    response_model=ScreenRemoved,
+    summary="Remove a screen from the flow (ADMIN only)",
+)
+async def delete_module_screen(
+    module_code: str,
+    block_id: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> ScreenRemoved:
+    """Remove a screen from the NEXT publish; published packages keep
+    their frozen flow. A module must keep at least one screen (the
+    tablet contract requires a flow). Uploads already made against the
+    screen's canonical keys are NOT deleted: they are reported back as
+    orphans so staff can reuse or clean them knowingly."""
+    module = await _get_module_or_404(session, module_code)
+    screen = await _screen_or_404(session, module, block_id)
+    remaining = (
+        await session.scalars(
+            select(ModuleScreen.id).where(
+                ModuleScreen.module_code == module.module_code,
+                ModuleScreen.block_id != screen.block_id,
+            )
+        )
+    ).all()
+    if not remaining:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"module {module.module_code!r} must keep at least one "
+                f"screen; retire the module instead if the flow is gone"
+            ),
+        )
+    keys = _slot_keys(screen.slots)
+    orphaned = (
+        await session.scalars(
+            select(ModuleAsset.asset_key)
+            .where(
+                ModuleAsset.module_code == module.module_code,
+                ModuleAsset.asset_key.in_(keys),
+            )
+            .distinct()
+        )
+    ).all() if keys else []
+    await session.delete(screen)
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=SCREEN_REMOVED,
+        target=f"{module.module_code}/{screen.block_id}",
+        detail={
+            "block_type": screen.block_type,
+            "orphaned_asset_keys": list(orphaned),
+        },
+    )
+    await session.commit()
+    return ScreenRemoved(block_id=screen.block_id, orphaned_asset_keys=list(orphaned))
 
 
 # ------------------------------------------------------------- languages ----
