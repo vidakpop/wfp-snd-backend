@@ -96,6 +96,16 @@
       "items": {
         "$ref": "#/$defs/card"
       }
+    },
+    "question_en": {
+      "type": "string",
+      "maxLength": 160,
+      "description": "The game screen's question heading (design: 'What makes a happy family?')."
+    },
+    "instruction_en": {
+      "type": "string",
+      "maxLength": 240,
+      "description": "The game screen's instruction line under the question."
     }
   },
   "$defs": {
@@ -194,6 +204,11 @@
             "6_to_23m",
             "24m_plus"
           ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Short display label on the card (design: 'Enough food')."
         }
       }
     }
