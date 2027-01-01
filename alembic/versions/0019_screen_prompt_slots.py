@@ -39,6 +39,25 @@ depends_on = None
 PROMPT_TYPES = {"icebreaker", "story", "discuss", "recap", "reflect"}
 
 
+def _as_slots(value: object) -> list:
+    """Read a row's slots in EITHER wire shape: PostgreSQL JSONB columns
+    come back from the driver already parsed (a list), SQLite TEXT columns
+    come back as a JSON string. Treating a list as a string to parse is
+    the data-loss bug 0020 repairs: the except-path silently emptied
+    slots and rows that gained a field were rewritten WITHOUT their
+    originals (story blocks lost video_file, recaps lost prompt_audio).
+    """
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return []
+        return parsed if isinstance(parsed, list) else []
+    return []
+
+
 def _upgraded_slots(block_type: str, block_id: str, slots: list) -> list:
     out = [dict(s) for s in slots]
     fields = {s["field"] for s in out}
@@ -75,11 +94,8 @@ def upgrade() -> None:
             "FROM module_screens"
         )
     ).fetchall()
-    for module_code, block_id, block_type, slots_json in rows:
-        try:
-            slots = json.loads(slots_json) if slots_json else []
-        except (TypeError, ValueError):
-            slots = []
+    for module_code, block_id, block_type, slots_value in rows:
+        slots = _as_slots(slots_value)
         new_slots = _upgraded_slots(block_type, block_id, slots)
         if new_slots == slots:
             continue
@@ -108,11 +124,8 @@ def downgrade() -> None:
             "SELECT module_code, block_id, slots FROM module_screens"
         )
     ).fetchall()
-    for module_code, block_id, slots_json in rows:
-        try:
-            slots = json.loads(slots_json) if slots_json else []
-        except (TypeError, ValueError):
-            continue
+    for module_code, block_id, slots_value in rows:
+        slots = _as_slots(slots_value)
         kept = [s for s in slots if s.get("field") not in drop_fields]
         if kept == slots:
             continue
