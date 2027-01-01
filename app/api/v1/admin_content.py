@@ -85,6 +85,8 @@ from app.schemas.admin_content import (
     ScreenOut,
     ScreenSlotOut,
     SlotCoverage,
+    TextAssetOut,
+    TextAssetUpsert,
 )
 from app.schemas.admin_programme import DeleteResult
 from app.services.audit import (
@@ -668,6 +670,164 @@ async def upload_asset(
             await to_thread.run_sync(lambda: old_path.unlink(missing_ok=True))
 
     return _asset_out(asset)
+
+
+@router.post(
+    "/modules/{module_code}/assets/text",
+    response_model=AssetOut,
+    status_code=status.HTTP_201_CREATED,
+    summary=(
+        "Save typed text as a module document asset (ADMIN only; the "
+        "document slots - prompts, transcripts - are authored as text, "
+        "not round-tripped through .txt files)"
+    ),
+)
+async def upsert_text_asset(
+    module_code: str,
+    body: TextAssetUpsert,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_write,
+) -> AssetOut:
+    if not _ASSET_KEY_RE.fullmatch(body.asset_key):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "asset_key must be 1-64 characters of lowercase letters, "
+                f"digits or underscores (got {body.asset_key!r})"
+            ),
+        )
+    if body.language not in _LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"unsupported language {body.language!r}, "
+                f"must be one of: {', '.join(_LANGUAGES)}"
+            ),
+        )
+    module = await _get_module_or_404(session, module_code)
+    settings = get_settings()
+    # The document slot's canonical extension: text assets are .txt on disk
+    # exactly like an uploaded prompts document, so the tablet's resolver
+    # treats both paths identically.
+    stored_name = f"{body.asset_key}__{body.language}.txt"
+    module_dir = Path(settings.asset_storage_dir) / module.module_code
+    final_path = module_dir / stored_name
+    file_uri = _stored_file_uri(module.module_code, stored_name)
+
+    encoded = body.content.encode("utf-8")
+    max_bytes = settings.asset_upload_max_bytes
+    if len(encoded) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"text exceeds the {max_bytes}-byte limit "
+                f"({len(encoded)} bytes)"
+            ),
+        )
+
+    await to_thread.run_sync(lambda: module_dir.mkdir(parents=True, exist_ok=True))
+    partial_path = module_dir / f".{stored_name}.{secrets.token_hex(8)}.part"
+    await to_thread.run_sync(lambda: partial_path.write_bytes(encoded))
+    await to_thread.run_sync(partial_path.replace, final_path)
+
+    asset = await session.scalar(
+        select(ModuleAsset).where(
+            ModuleAsset.module_code == module.module_code,
+            ModuleAsset.asset_key == body.asset_key,
+            ModuleAsset.language == body.language,
+        )
+    )
+    created = asset is None
+    old_uri = None if asset is None else asset.file_uri
+    if asset is None:
+        asset = ModuleAsset(
+            module_code=module.module_code,
+            asset_key=body.asset_key,
+            asset_type="document",
+            language=body.language,
+            file_uri=file_uri,
+            sha256=hashlib.sha256(encoded).hexdigest(),
+            duration_sec=None,
+            size_bytes=len(encoded),
+        )
+        session.add(asset)
+    else:
+        asset.asset_type = "document"
+        asset.file_uri = file_uri
+        asset.sha256 = hashlib.sha256(encoded).hexdigest()
+        asset.duration_sec = None
+        asset.size_bytes = len(encoded)
+        response.status_code = status.HTTP_200_OK
+
+    await record(
+        session,
+        actor_email=principal.subject,
+        actor_role=principal.role,
+        action=ASSET_UPSERTED,
+        target=module.module_code,
+        detail={
+            "asset_key": body.asset_key,
+            "language": body.language,
+            "created": created,
+            "via": "text",
+        },
+    )
+    await session.commit()
+    await session.refresh(asset)
+
+    if old_uri is not None and old_uri != file_uri:
+        old_path = _local_asset_path(old_uri)
+        if old_path is not None:
+            await to_thread.run_sync(lambda: old_path.unlink(missing_ok=True))
+
+    return _asset_out(asset)
+
+
+@router.get(
+    "/modules/{module_code}/assets/{asset_key}/text",
+    response_model=TextAssetOut,
+    summary=(
+        "Read a document asset's text back (ADMIN only; loads the authoring "
+        "textarea with what was saved)"
+    ),
+)
+async def read_text_asset(
+    module_code: str,
+    asset_key: str,
+    language: str,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = _admin_read,
+) -> TextAssetOut:
+    if language not in _LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"unsupported language {language!r}, "
+                f"must be one of: {', '.join(_LANGUAGES)}"
+            ),
+        )
+    await _get_module_or_404(session, module_code)
+    asset = await session.scalar(
+        select(ModuleAsset).where(
+            ModuleAsset.module_code == module_code,
+            ModuleAsset.asset_key == asset_key,
+            ModuleAsset.language == language,
+        )
+    )
+    if asset is None or asset.asset_type != "document":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no document asset {asset_key!r} for language {language!r}",
+        )
+    path = _local_asset_path(asset.file_uri)
+    if path is None or not path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"document file for {asset_key!r} is missing on local storage",
+        )
+    text = await to_thread.run_sync(path.read_text, "utf-8")
+    return TextAssetOut(asset_key=asset_key, language=language, content=text)
 
 
 @router.delete(

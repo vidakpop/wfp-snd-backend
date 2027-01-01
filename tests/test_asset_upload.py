@@ -653,3 +653,98 @@ async def test_get_asset_file_404s_honestly(
     r = await client.get(f"{ADMIN_API}/assets/{evil_id}/file", headers=_admin_headers())
     assert r.status_code == 404
     assert "local storage" in r.json()["detail"]
+
+
+# ------------------------------------------------------------ text assets ----
+
+
+async def test_text_upsert_writes_file_and_reads_back(
+    client: AsyncClient,
+    session_maker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Document slots are authored as text: the typed prompts land on disk
+    as the same .txt an upload would produce, and the read endpoint loads
+    the authoring textarea with exactly what was saved."""
+    await _seed(session_maker)
+    storage = _patch_storage(monkeypatch, tmp_path)
+
+    prompts = "What helped you during that time?\nWho supported you?\n"
+    res = await client.post(
+        f"{ADMIN_API}/modules/MIL01/assets/text",
+        headers=_admin_headers(),
+        json={
+            "asset_key": "prompts_m1_b5",
+            "language": "en",
+            "content": prompts,
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["asset_type"] == "document"
+    assert body["size_bytes"] == len(prompts.encode("utf-8"))
+    assert body["sha256"] == hashlib.sha256(prompts.encode("utf-8")).hexdigest()
+
+    stored = storage / "MIL01" / "prompts_m1_b5__en.txt"
+    assert stored.is_file()
+    assert stored.read_text(encoding="utf-8") == prompts
+
+    # Upsert: saving again replaces the row (200) and the file.
+    res2 = await client.post(
+        f"{ADMIN_API}/modules/MIL01/assets/text",
+        headers=_admin_headers(),
+        json={
+            "asset_key": "prompts_m1_b5",
+            "language": "en",
+            "content": prompts + "What did you learn?\n",
+        },
+    )
+    assert res2.status_code == 200
+    assert res2.json()["size_bytes"] > body["size_bytes"]
+
+    read = await client.get(
+        f"{ADMIN_API}/modules/MIL01/assets/prompts_m1_b5/text",
+        params={"language": "en"},
+        headers=_admin_headers(),
+    )
+    assert read.status_code == 200
+    assert read.json()["content"] == prompts + "What did you learn?\n"
+
+
+async def test_text_upsert_rejections(
+    client: AsyncClient,
+    session_maker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same closed-set validation as uploads: bad keys and unknown languages
+    get the honest 422, a missing document is a 404, and readonly can save
+    nothing."""
+    await _seed(session_maker)
+    _patch_storage(monkeypatch, tmp_path)
+
+    res = await client.post(
+        f"{ADMIN_API}/modules/MIL01/assets/text",
+        headers=_admin_headers(),
+        json={"asset_key": "NOT-VALID", "language": "en", "content": "x"},
+    )
+    assert res.status_code == 422
+    res = await client.post(
+        f"{ADMIN_API}/modules/MIL01/assets/text",
+        headers=_admin_headers(),
+        json={"asset_key": "prompts_m1_b5", "language": "klingon", "content": "x"},
+    )
+    assert res.status_code == 422
+    res = await client.post(
+        f"{ADMIN_API}/modules/MIL01/assets/text",
+        headers=_me_headers(),
+        json={"asset_key": "prompts_m1_b5", "language": "en", "content": "x"},
+    )
+    assert res.status_code == 403
+    res = await client.get(
+        f"{ADMIN_API}/modules/MIL01/assets/prompts_m1_b5/text",
+        params={"language": "en"},
+        headers=_admin_headers(),
+    )
+    assert res.status_code == 404
