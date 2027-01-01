@@ -122,10 +122,12 @@ class SlotCoverage(BaseModel):
 
 class ScreenSlotOut(BaseModel):
     """One slot a screen block consumes, in authoring order. game_ref
-    slots are filled by deck authoring (not uploads). Media slots
-    carry their LMS-style attachments as ordered children, a transcript
-    (and for video, WebVTT captions) bound to that exact media file,
-    not free-floating."""
+    slots are filled by deck authoring (not uploads); their game_code
+    names WHICH of the module's mapped decks this screen runs (None =
+    unbound, the tablet falls back to its fixture deck for the screen).
+    Media slots carry their LMS-style attachments as ordered children,
+    a transcript (and for video, WebVTT captions) bound to that exact
+    media file, not free-floating."""
 
     field: str
     order: int
@@ -133,6 +135,7 @@ class ScreenSlotOut(BaseModel):
     required: bool
     label: str
     expected_key: str | None
+    game_code: GameCode | None = None
     coverage: list[SlotCoverage]
     children: list[ScreenSlotOut] = []
 
@@ -146,6 +149,45 @@ class ScreenOut(BaseModel):
     block_type: str
     label_en: str
     slots: list[ScreenSlotOut]
+
+
+class ScreenTemplateOut(BaseModel):
+    """A screen template: the block type a new screen is created from,
+    with the slot schema every screen of that kind carries. The
+    template's own numbering-free label is the default screen label."""
+
+    block_type: str
+    label_en: str
+    slots: list[ScreenSlotOut]
+
+
+class ScreenCreate(BaseModel):
+    """Compose a new screen into the module's flow. position is the
+    1-based delivery slot the screen should occupy; absent means append
+    at the end. The label defaults to the template's kind label."""
+
+    block_type: str = Field(min_length=1, max_length=32)
+    label_en: str | None = Field(default=None, min_length=1, max_length=120)
+    position: int | None = Field(default=None, ge=1)
+
+
+class ScreenUpdate(BaseModel):
+    """Rename, move, or bind a screen's deck. game_code must name one
+    of the module's mapped games; explicit null clears the binding and
+    the screen runs its bundled fixture deck."""
+
+    label_en: str | None = Field(default=None, min_length=1, max_length=120)
+    position: int | None = Field(default=None, ge=1)
+    game_code: GameCode | None = None
+
+
+class ScreenRemoved(BaseModel):
+    """A deleted screen plus the uploads it left behind. Assets are
+    never cascade-deleted: their canonical keys stay in the registry,
+    the coverage view shows them as orphans, and staff decide."""
+
+    block_id: str
+    orphaned_asset_keys: list[str]
 
 
 class LanguageAssetCount(BaseModel):
