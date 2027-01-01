@@ -68,6 +68,28 @@ class AssetListItem(AssetOut):
     audience_track: AudienceTrack
 
 
+class TextAssetUpsert(BaseModel):
+    """Document slots authored as text: the prompts and transcripts the
+    admin types land on disk as the same .txt an upload would produce, so
+    the tablet's package resolver never learns a second path."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_key: str = Field(min_length=1, max_length=64)
+    language: AssetLanguage
+    # Prompts are one-per-line; transcripts are free prose. The endpoint
+    # stores the bytes verbatim, normalisation is the author's choice.
+    content: str = Field(min_length=1, max_length=100_000)
+
+
+class TextAssetOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_key: str
+    language: AssetLanguage
+    content: str
+
+
 class ModuleDetail(BaseModel):
     # Full module record incl. its assets (sorted by asset_key, language).
     module_code: str
