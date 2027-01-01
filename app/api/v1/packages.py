@@ -9,6 +9,11 @@ it already holds, and downloads only when the server says something newer
 exists. Asset bytes stream from the same `asset_storage_dir` the admin
 upload wrote them to, nothing is copied or re-derived.
 
+Modules publish independently: /packages/modules lists the current package
+of each one, and /packages/latest?module= fetches just that module. Without
+`module`, /packages/latest keeps answering with the single newest package,
+which is all that older APKs understand.
+
 Auth: per-device JWT (require_device validates token, device existence and
 revocation on every call). The tablet also runs /auth/device-check on
 launch, so a revoked device learns its fate immediately.
@@ -28,10 +33,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.security import Principal, require_device
-from app.models import ContentPackage, ModuleAsset, TabletDevice
+from app.models import ContentPackage, Module, ModuleAsset, TabletDevice
 from app.schemas.packages import (
+    ModulePackageOut,
     PackageAssetOut,
     PackageLatestResponse,
+    PackageModulesResponse,
 )
 
 router = APIRouter(prefix="/packages", tags=["packages"])
@@ -103,17 +110,11 @@ async def _resolve_assets(
     return out
 
 
-@router.get(
-    "/latest",
-    response_model=PackageLatestResponse,
-    summary="Latest published package for this tablet (device auth)",
-)
-async def packages_latest(
-    profile: str = "FACILITATOR",
-    current: str | None = None,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_device),
-) -> PackageLatestResponse:
+async def _tracks_for_device(
+    session: AsyncSession, principal: Principal, profile: str
+) -> tuple[str, ...]:
+    """The audience tracks this tablet may pull; 422 on an unknown profile,
+    403 when the tablet is registered under a different one."""
     tracks = PROFILE_TRACKS.get(profile.upper())
     if tracks is None:
         raise HTTPException(
@@ -130,18 +131,108 @@ async def packages_latest(
                 f"{device.device_profile!r}, not {profile!r}"
             ),
         )
+    return tracks
 
-    package = (
+
+async def _current_by_module(
+    session: AsyncSession, tracks: tuple[str, ...]
+) -> list[ModulePackageOut]:
+    """Newest servable package of every module that is not retired, in
+    curriculum order. A published module that goes back into review keeps
+    serving its last package until the next publish."""
+    modules = (
         await session.scalars(
-            select(ContentPackage)
+            select(Module)
+            .where(Module.audience_track.in_(tracks), Module.status != "retired")
+            .order_by(Module.audience_track.desc(), Module.module_order)
+        )
+    ).all()
+    # Columns only: manifests are large and not needed to compare versions.
+    rows = (
+        await session.execute(
+            select(
+                ContentPackage.package_version,
+                ContentPackage.audience_track,
+                ContentPackage.manifest_sha256,
+            )
             .where(
                 ContentPackage.audience_track.in_(tracks),
                 ContentPackage.approval_status == "published",
+                # Packages older than manifest snapshots cannot be served.
+                ContentPackage.manifest_json != "{}",
             )
             .order_by(ContentPackage.created_at_utc.desc())
-            .limit(1)
         )
-    ).first()
+    ).all()
+    newest: dict[str, tuple[str, str]] = {}
+    for version, track, digest in rows:
+        # publish_module names every package <track>-<module>-v<timestamp>.
+        code = version.removeprefix(f"{track}-").rsplit("-v", 1)[0]
+        newest.setdefault(code, (version, digest))
+    return [
+        ModulePackageOut(
+            module_code=m.module_code,
+            audience_track=m.audience_track,
+            package_version=newest[m.module_code][0],
+            manifest_sha256=newest[m.module_code][1],
+        )
+        for m in modules
+        if m.module_code in newest
+    ]
+
+
+@router.get(
+    "/modules",
+    response_model=PackageModulesResponse,
+    summary="Current package of every published module (device auth)",
+)
+async def packages_modules(
+    profile: str = "FACILITATOR",
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(require_device),
+) -> PackageModulesResponse:
+    tracks = await _tracks_for_device(session, principal, profile)
+    return PackageModulesResponse(modules=await _current_by_module(session, tracks))
+
+
+@router.get(
+    "/latest",
+    response_model=PackageLatestResponse,
+    summary="Latest published package for this tablet (device auth)",
+)
+async def packages_latest(
+    profile: str = "FACILITATOR",
+    current: str | None = None,
+    module: str | None = None,
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(require_device),
+) -> PackageLatestResponse:
+    tracks = await _tracks_for_device(session, principal, profile)
+
+    package: ContentPackage | None
+    if module is not None:
+        entry = next(
+            (m for m in await _current_by_module(session, tracks) if m.module_code == module),
+            None,
+        )
+        if entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no published content package for module {module!r}",
+            )
+        package = await session.get(ContentPackage, entry.package_version)
+    else:
+        package = (
+            await session.scalars(
+                select(ContentPackage)
+                .where(
+                    ContentPackage.audience_track.in_(tracks),
+                    ContentPackage.approval_status == "published",
+                )
+                .order_by(ContentPackage.created_at_utc.desc())
+                .limit(1)
+            )
+        ).first()
 
     if package is None:
         raise HTTPException(
