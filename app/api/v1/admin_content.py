@@ -1115,6 +1115,12 @@ async def publish_module(
             .order_by(ModuleScreen.block_order)
         )
     ).all()
+    # The course-map card row is authoring surface for the module's
+    # cover, NOT a session screen: the tablet contract has no
+    # module_card block type, and the card renders on the course map
+    # before any session. Shipping it would make the tablet reject the
+    # whole composed flow, so it never enters the manifest.
+    session_screens = [s for s in screens if s.block_type != "module_card"]
 
     def _screen_game_code(screen: ModuleScreen) -> str | None:
         for slot in screen.slots:
@@ -1135,7 +1141,7 @@ async def publish_module(
                 else {}
             ),
         }
-        for s in screens
+        for s in session_screens
     ]
 
     # Canonical manifest: sorted keys, sorted assets, compact separators -
@@ -1202,7 +1208,7 @@ async def publish_module(
             "package_version": package_version,
             "manifest_sha256": manifest_sha256,
             "assets": len(assets),
-            "screens": len(screens),
+            "screens": len(session_screens),
         },
     )
     await session.commit()
