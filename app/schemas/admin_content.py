@@ -230,8 +230,9 @@ class DeckCard(BaseModel):
     key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
     # Explicit order wins; None means the card keeps its list position.
     order: int | None = Field(default=None, ge=0)
-    # Short authoring label shown in the admin table (not tablet copy).
-    label: str | None = Field(default=None, max_length=120)
+    # Short display label: the card's on-tablet caption (design p12:
+    # "Enough food"), also shown in the admin table.
+    label: str | None = Field(default=None, max_length=64)
     image_asset_key: str | None = Field(default=None, max_length=64)
     question_audio_asset_key: str | None = Field(default=None, max_length=64)
     prompt_text_en: str | None = Field(default=None, max_length=400)
@@ -263,6 +264,12 @@ class GameDeck(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Screen copy the tablet renders as the game's headings (design p12:
+    # "What makes a happy family?" / "Choose a picture and tell the group
+    # what it means to you."). Optional: the tablet keeps its template
+    # headings when a deck does not carry them.
+    question_en: str | None = Field(default=None, max_length=160)
+    instruction_en: str | None = Field(default=None, max_length=240)
     instruction_audio_asset_key: str | None = Field(default=None, max_length=64)
     mode: (
         Literal[

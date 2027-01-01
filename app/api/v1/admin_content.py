@@ -836,6 +836,8 @@ def _contract_game_deck(module_code: str, game: ModuleGame) -> dict[str, object]
             "order": card.order if card.order is not None else index,
             "image_asset": card.image_asset_key or "",
         }
+        if card.label:
+            out["label"] = card.label
         if card.question_audio_asset_key:
             out["question_audio"] = card.question_audio_asset_key
         if card.prompt_text_en:
@@ -862,6 +864,10 @@ def _contract_game_deck(module_code: str, game: ModuleGame) -> dict[str, object]
         "aggregate_only": deck.aggregate_only,
         "cards": [card_out(i, c) for i, c in enumerate(deck.cards)],
     }
+    if deck.question_en:
+        contract["question_en"] = deck.question_en
+    if deck.instruction_en:
+        contract["instruction_en"] = deck.instruction_en
     if deck.mode is not None:
         contract["mode"] = deck.mode
     if deck.child_age_band is not None:
