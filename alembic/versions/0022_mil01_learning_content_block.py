@@ -50,12 +50,16 @@ def upgrade() -> None:
         )
     ).fetchone()
     if not exists:
+        # The id primary key has a PYTHON-side default only; raw SQL must
+        # generate it (the 0017 pattern: gen_random_uuid).
         bind.execute(
             sa.text(
                 "INSERT INTO module_screens "
-                "(module_code, block_id, block_order, block_type, label_en, slots) "
-                "VALUES ('MIL01', 'm1-b4b', 5, 'learning_content', "
-                "'Block 5: Learning Content', :slots)"
+                "(id, module_code, block_id, block_order, block_type, label_en, "
+                " slots, created_at_utc, updated_at_utc) "
+                "VALUES (gen_random_uuid()::text, 'MIL01', 'm1-b4b', 5, "
+                "'learning_content', 'Block 5: Learning Content', "
+                "(:slots)::jsonb, now(), now())"
             ),
             {"slots": json.dumps(LEARNING_ROW_SLOTS)},
         )
