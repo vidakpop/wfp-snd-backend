@@ -22,6 +22,7 @@ from app.models import (
     Facilitator,
     FacilitatorAssignment,
     Participant,
+    SupportContact,
     TabletDevice,
 )
 
@@ -415,3 +416,52 @@ async def test_archived_group_syncs_with_active_flag(
     assert r.status_code == 200
     mine = [g for g in r.json()["groups"] if g["group_code"] == "GRP-SMBC-MIL-01"]
     assert mine and mine[0]["active"] is False
+
+
+@pytest.mark.asyncio
+async def test_help_numbers_reach_the_tablet_they_are_for(
+    client, device_headers, seeded_roster, session_maker
+) -> None:
+    """Programme-wide numbers and this tablet's community only, in display
+    order, without paused or out-of-date ones; a changed number is a new
+    version, so the tablet fetches it."""
+
+    def contact(contact_id: str, priority: int, **fields) -> SupportContact:
+        return SupportContact(
+            contact_id=contact_id,
+            role=contact_id,
+            phone="+254 700 000 000",
+            display_priority=priority,
+            **{"scope_type": "global", **fields},
+        )
+
+    async with session_maker() as session:
+        session.add(Community(community_code="COM-RST-02", display_name="Elsewhere"))
+        await session.flush()
+        session.add_all(
+            [
+                contact("OFFICE", 2),
+                contact("CLINIC", 1, scope_type="community", community_code="COM-RST-01"),
+                contact("OTHER", 1, scope_type="community", community_code="COM-RST-02"),
+                contact("PAUSED", 1, status="inactive"),
+                contact("ENDED", 1, active_to="2020-01-01"),
+                contact("LATER", 1, active_from="2999-01-01"),
+            ]
+        )
+        await session.commit()
+
+    first = (await client.get("/api/v1/roster/manifest", headers=device_headers)).json()
+    assert [c["role"] for c in first["support_contacts"]] == ["CLINIC", "OFFICE"]
+
+    async with session_maker() as session:
+        row = await session.get(SupportContact, "OFFICE")
+        row.phone = "+254 711 111 111"
+        await session.commit()
+    second = (
+        await client.get(
+            f"/api/v1/roster/manifest?client_version={first['roster_version']}",
+            headers=device_headers,
+        )
+    ).json()
+    assert second["changed"] is True
+    assert second["support_contacts"][1]["phone"] == "+254 711 111 111"
