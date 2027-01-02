@@ -18,6 +18,7 @@ from app.api.v1 import (
     admin_stubs,
     admin_support,
     device_auth,
+    device_enrolment,
     health,
     ivr,
     packages,
@@ -35,6 +36,7 @@ router = APIRouter()
 for _r in (
     health.router,
     device_auth.router,
+    device_enrolment.router,
     admin_auth.router,
     admin_staff.router,
     admin_audit.router,

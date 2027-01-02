@@ -33,6 +33,13 @@ async def sync_batch(
                 f"server at {CONTRACT_VERSION}"
             ),
         )
+    # An enrolled tablet may only report as itself. Minted tokens predate this
+    # check and keep the old behaviour.
+    if principal.install_id and batch.header.tablet_device_id != principal.subject:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="batch belongs to another tablet",
+        )
     # Payload integrity (X-Payload-SHA256 vs raw body when provided)
     raw = await request.body()
     if not verify_payload_sha256(raw, request.headers.get("x-payload-sha256")):
