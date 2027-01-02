@@ -21,17 +21,26 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import Principal, require_device
-from app.models import Cohort, Facilitator, FacilitatorAssignment, Participant, TabletDevice
+from app.models import (
+    Cohort,
+    Community,
+    Facilitator,
+    FacilitatorAssignment,
+    Participant,
+    SupportContact,
+    TabletDevice,
+)
 from app.schemas.roster import (
     RosterFacilitator,
     RosterFeatures,
     RosterGroup,
     RosterManifest,
     RosterParticipant,
+    RosterSupportContact,
 )
 
 router = APIRouter(prefix="/roster", tags=["roster"])
@@ -44,6 +53,35 @@ def _participant_label(code: str) -> str:
     if digits.isdigit():
         return f"Participant {digits}"
     return code
+
+
+async def _support_contacts(
+    db: AsyncSession, community_ids: set[str]
+) -> list[RosterSupportContact]:
+    """The Help numbers in use today for these communities, in display order."""
+    own = select(Community.community_code).where(Community.id.in_(community_ids))
+    rows = await db.scalars(
+        select(SupportContact)
+        .where(
+            SupportContact.status == "active",
+            or_(
+                SupportContact.scope_type == "global",
+                SupportContact.community_code.in_(own),
+            ),
+        )
+        .order_by(SupportContact.display_priority, SupportContact.contact_id)
+    )
+    today = datetime.now(UTC).date().isoformat()
+    return [
+        RosterSupportContact(
+            role=c.role,
+            phone=c.phone,
+            escalation_phone=c.escalation_phone or None,
+            operating_hours=c.operating_hours,
+        )
+        for c in rows
+        if (c.active_from or today) <= today <= (c.active_to or today)
+    ]
 
 
 def _manifest_version(payload: dict) -> str:
@@ -121,6 +159,7 @@ async def roster_manifest(
         # programme-settings feature lands (admin §07 IVR is provisioned).
         ivr_linkage=True,
     )
+    contacts = await _support_contacts(db, {c.community_id for c in group_rows})
     payload = {
         "facilitators": [
             {
@@ -141,6 +180,7 @@ async def roster_manifest(
             for c in group_rows
         ],
         "participants": [p.model_dump() for p in participants],
+        "support_contacts": [c.model_dump() for c in contacts],
         "features": features.model_dump(),
     }
     version = _manifest_version(payload)
@@ -162,5 +202,6 @@ async def roster_manifest(
         facilitators=[RosterFacilitator(**f) for f in payload["facilitators"]],
         groups=[RosterGroup(**g) for g in payload["groups"]],
         participants=participants,
+        support_contacts=contacts,
         features=features,
     )

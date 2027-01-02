@@ -16,6 +16,8 @@ Contract notes (additive-only evolution, same policy as sync.py):
   - ``features`` tells the tablet which register affordances the programme
     has actually provisioned so the UI never shows a dead control
     (e.g. no PINs anywhere -> the register hides the PIN column entirely).
+  - ``support_contacts`` are the active Help numbers: programme-wide ones and
+    those of the communities this tablet's groups belong to.
   - ``changed=false`` answers carry empty collections: the client keeps its
     cache; nothing is re-sent.
 """
@@ -73,6 +75,15 @@ class RosterFeatures(BaseModel):
     )
 
 
+class RosterSupportContact(BaseModel):
+    """One number on the tablet's Help sheet, in the admin's display order."""
+
+    role: str = Field(..., examples=["Maralal clinic"])
+    phone: str
+    escalation_phone: str | None = None
+    operating_hours: str = ""
+
+
 class RosterManifest(BaseModel):
     roster_version: str = Field(
         ..., examples=["a1b2c3d4e5f6"], description="Content hash of the manifest"
@@ -83,4 +94,5 @@ class RosterManifest(BaseModel):
     facilitators: list[RosterFacilitator] = []
     groups: list[RosterGroup] = []
     participants: list[RosterParticipant] = []
+    support_contacts: list[RosterSupportContact] = []
     features: RosterFeatures
