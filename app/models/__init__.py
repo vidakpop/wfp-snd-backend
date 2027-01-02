@@ -221,6 +221,35 @@ class TabletDevice(Base):
     storage_free_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class DeviceEnrolment(Base):
+    """One installation of the app asking to join the programme's tablets."""
+
+    __tablename__ = "device_enrolments"
+
+    install_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    secret_sha256: Mapped[str] = mapped_column(String(64))
+    code: Mapped[str] = mapped_column(String(8))
+    # pending | approved | rejected | replaced (its id moved to another install)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    hardware_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    manufacturer: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    os_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    apk_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    claimed_device_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tablet_device_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("tablet_devices.tablet_device_id"), nullable=True, index=True
+    )
+    requested_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_contact_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    decided_at_utc: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
 class AlertEvent(Base):
     """Audit trail for alert lifecycle actions (§13 incident history)."""
 

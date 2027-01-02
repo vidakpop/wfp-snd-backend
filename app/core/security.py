@@ -34,7 +34,7 @@ _ph = PasswordHasher()
 
 
 # ---------------------------------------------------------------- tokens ----
-def create_device_token(tablet_device_id: str) -> str:
+def create_device_token(tablet_device_id: str, *, install_id: str | None = None) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
     claims: dict[str, Any] = {
@@ -43,6 +43,8 @@ def create_device_token(tablet_device_id: str) -> str:
         "iat": now,
         "exp": now + DEVICE_TOKEN_TTL,
     }
+    if install_id is not None:
+        claims["install"] = install_id
     return jwt.encode(claims, settings.device_jwt_secret, algorithm=_ALGO)
 
 
@@ -114,6 +116,8 @@ def verify_unknown_account_password(plain: str) -> None:
 class Principal(BaseModel):
     subject: str
     role: str
+    # Set for a tablet that enrolled itself; None for a minted token.
+    install_id: str | None = None
 
 
 def _bearer_token(request: Request) -> str:
@@ -145,7 +149,7 @@ async def require_device(
     if claims.get("role") != ROLE_DEVICE:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not a device token")
 
-    from app.models import TabletDevice
+    from app.models import DeviceEnrolment, TabletDevice
 
     db = session
     device = await db.get(TabletDevice, claims["sub"])
@@ -153,7 +157,19 @@ async def require_device(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown device")
     if device.revoked:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=REVOKED_CODE)
-    return Principal(subject=claims["sub"], role=ROLE_DEVICE)
+    install_id = claims.get("install")
+    if install_id is not None:
+        # The id may since have moved to another installation.
+        enrolment = await db.get(DeviceEnrolment, install_id)
+        if (
+            enrolment is None
+            or enrolment.status != "approved"
+            or enrolment.tablet_device_id != claims["sub"]
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail=REVOKED_CODE
+            )
+    return Principal(subject=claims["sub"], role=ROLE_DEVICE, install_id=install_id)
 
 
 def require_admin_role(*roles: str):
